@@ -1,0 +1,24 @@
+# Built binaries
+/bin/
+/gateway
+/upstream
+*.exe
+*.test
+
+# Test and profiling output
+*.out
+coverage.html
+*.prof
+
+# Local config and secrets
+.env
+.env.*
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Internal Task files
+TASKS.md
