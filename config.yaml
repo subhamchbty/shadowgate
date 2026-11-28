@@ -1,0 +1,10 @@
+listen: ":8080"
+primary: "http://localhost:9001"
+canary:
+  url: "http://localhost:9002"
+  weight: 20
+timeouts:
+  dial: 2s
+  tls_handshake: 2s
+  response_header: 10s
+  write: 30s
