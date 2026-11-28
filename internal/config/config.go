@@ -19,8 +19,9 @@ func (u *URL) UnmarshalYAML(value *yaml.Node) error {
 		return fmt.Errorf("decode URL: %w", err)
 	}
 
-	parsedURL, err := url.Parse(s)
 	line := fmt.Sprintf("line %d:", value.Line)
+
+	parsedURL, err := url.Parse(s)
 	if err != nil {
 		return fmt.Errorf("%s invalid URL %q: %w", line, s, err)
 	}
