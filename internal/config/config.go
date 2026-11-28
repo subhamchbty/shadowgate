@@ -14,15 +14,21 @@ import (
 type URL struct{ *url.URL }
 
 func (u *URL) UnmarshalYAML(value *yaml.Node) error {
-	parsedURL, err := url.Parse(value.Value)
+	var s string
+	if err := value.Decode(&s); err != nil {
+		return fmt.Errorf("decode URL: %w", err)
+	}
+
+	parsedURL, err := url.Parse(s)
+	line := fmt.Sprintf("line %d:", value.Line)
 	if err != nil {
-		return fmt.Errorf("invalid URL %q: %w", value.Value, err)
+		return fmt.Errorf("%s invalid URL %q: %w", line, s, err)
 	}
 	if parsedURL.Scheme == "" || parsedURL.Host == "" {
-		return fmt.Errorf("URL %q must have a scheme and host", value.Value)
+		return fmt.Errorf("%s URL %q must have a scheme and host", line, s)
 	}
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return fmt.Errorf("URL %q must use http or https scheme", value.Value)
+		return fmt.Errorf("%s URL %q must use http or https scheme", line, s)
 	}
 	u.URL = parsedURL
 	return nil
