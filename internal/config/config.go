@@ -11,18 +11,33 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+type URL struct{ *url.URL }
+
+func (u *URL) UnmarshalYAML(value *yaml.Node) error {
+	parsedURL, err := url.Parse(value.Value)
+	if err != nil {
+		return fmt.Errorf("invalid URL %q: %w", value.Value, err)
+	}
+	if parsedURL.Scheme == "" || parsedURL.Host == "" {
+		return fmt.Errorf("URL %q must have a scheme and host", value.Value)
+	}
+	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
+		return fmt.Errorf("URL %q must use http or https scheme", value.Value)
+	}
+	u.URL = parsedURL
+	return nil
+}
+
 type Config struct {
-	Listen        string        `yaml:"listen"`
-	Primary       string        `yaml:"primary"`
-	ParsedPrimary *url.URL      `yaml:"-"`
-	Canary        *CanaryConfig `yaml:"canary"`
-	ParsedCanary  *url.URL      `yaml:"-"`
-	Timeouts      Timeouts      `yaml:"timeouts"`
+	Listen   string        `yaml:"listen"`
+	Primary  URL           `yaml:"primary"`
+	Canary   *CanaryConfig `yaml:"canary"`
+	Timeouts Timeouts      `yaml:"timeouts"`
 }
 
 type CanaryConfig struct {
-	URL    string `yaml:"url"`
-	Weight int    `yaml:"weight"`
+	URL    URL `yaml:"url"`
+	Weight int `yaml:"weight"`
 }
 
 type Timeouts struct {
@@ -32,33 +47,6 @@ type Timeouts struct {
 	Write          time.Duration `yaml:"write"`
 }
 
-func Load(path string) (*Config, error) {
-	var cfg Config
-
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("read config %s: %w", path, err)
-	}
-	if errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("config file %s is empty: %w", path, err)
-	}
-	defer f.Close()
-
-	decoder := yaml.NewDecoder(f)
-	decoder.KnownFields(true)
-
-	err = decoder.Decode(&cfg)
-	if err != nil {
-		return nil, fmt.Errorf("decode config %s: %w", path, err)
-	}
-
-	if err := cfg.Validate(); err != nil {
-		return nil, fmt.Errorf("validate config %s: %w", path, err)
-	}
-
-	return &cfg, nil
-}
-
 func (c *Config) Validate() error {
 	var errs []error
 
@@ -66,18 +54,15 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("listen address is required"))
 	}
 
-	if url, err := validateURL(c.Primary); err != nil {
-		errs = append(errs, fmt.Errorf("invalid primary host %q: %w", c.Primary, err))
-	} else {
-		c.ParsedPrimary = url
+	if c.Primary.URL == nil {
+		errs = append(errs, errors.New("primary URL is required"))
 	}
 
 	if c.Canary != nil {
-		if url, err := validateURL(c.Canary.URL); err != nil {
-			errs = append(errs, fmt.Errorf("invalid canary host %q: %w", c.Canary.URL, err))
-		} else {
-			c.ParsedCanary = url
+		if c.Canary.URL.URL == nil {
+			errs = append(errs, errors.New("canary URL is required"))
 		}
+
 		if c.Canary.Weight < 0 || c.Canary.Weight > 100 {
 			errs = append(errs, fmt.Errorf("canary weight must be between 0 and 100, got %d", c.Canary.Weight))
 		}
@@ -95,8 +80,10 @@ func (c *Config) Validate() error {
 	if c.Timeouts.Write <= 0 {
 		errs = append(errs, errors.New("write timeout must be greater than 0"))
 	}
-	if c.Timeouts.Dial+c.Timeouts.TLSHandshake+c.Timeouts.ResponseHeader > c.Timeouts.Write {
-		errs = append(errs, errors.New("sum of dial, TLS handshake, and response header timeouts must be less than or equal to write timeout"))
+	// If both deadlines fire at the same instant, it's a race whether the client gets a 502 or an empty reply
+	budget := c.Timeouts.Dial + c.Timeouts.TLSHandshake + c.Timeouts.ResponseHeader
+	if budget >= c.Timeouts.Write {
+		errs = append(errs, fmt.Errorf("write timeout %s must be greater than the sum of dial + TLS handshake + response header timeouts (%s)", c.Timeouts.Write, budget))
 	}
 
 	if len(errs) > 0 {
@@ -106,16 +93,29 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-func validateURL(rawURL string) (*url.URL, error) {
-	parsedURL, err := url.Parse(rawURL)
+func Load(path string) (*Config, error) {
+	var cfg Config
+
+	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("%w", err)
+		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
-	if parsedURL.Scheme == "" || parsedURL.Host == "" {
-		return nil, errors.New("URL need scheme and host")
+	defer f.Close()
+
+	decoder := yaml.NewDecoder(f)
+	decoder.KnownFields(true)
+
+	err = decoder.Decode(&cfg)
+	if errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("config file %s is empty: %w", path, err)
 	}
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return nil, errors.New("URL must use http or https scheme")
+	if err != nil {
+		return nil, fmt.Errorf("decode config %s: %w", path, err)
 	}
-	return parsedURL, nil
+
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("validate config %s: %w", path, err)
+	}
+
+	return &cfg, nil
 }

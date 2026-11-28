@@ -21,15 +21,12 @@ func main() {
 		log.Fatalf("failed to load config: %v", err)
 	}
 
-	// Worst case on the upstream side is 2 s connect + 10 s TLS + 10 s waiting for headers = 22 s.
-	// WriteTimeout is 30 s, so the proxy always has time to send its 502.
-
 	// 100 idle connections per host, with a total of 200, is enough for two upstreams (primary and canary) at 100 each.
 	// When adding a new shadow as a third upstream, raising MaxIdleConns to 300 is preferred
 	// or the total becomes the limit.
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(req *httputil.ProxyRequest) {
-			req.SetURL(cfg.ParsedPrimary)
+			req.SetURL(cfg.Primary.URL)
 			req.SetXForwarded()
 		},
 		Transport: &http.Transport{
