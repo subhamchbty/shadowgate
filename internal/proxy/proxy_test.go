@@ -19,6 +19,20 @@ func mustParseURL(t *testing.T, s string) *url.URL {
 	return u
 }
 
+func newFakeUpstreamServer(t *testing.T, name string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/test" {
+			t.Errorf("%s upstream received unexpected path: got %v want %v", name, r.URL.Path, "/test")
+		}
+		if r.Header.Get("X-Forwarded-For") != "192.0.2.1" {
+			t.Errorf("%s upstream X-Forwarded-For: got %q want %q", name, r.Header.Get("X-Forwarded-For"), "192.0.2.1")
+		}
+
+		w.Write([]byte(name))
+	}))
+}
+
 func TestResolveWeightedUpstream(t *testing.T) {
 	primaryURL := mustParseURL(t, "http://localhost:9001")
 	canaryURL := mustParseURL(t, "http://localhost:9002")
@@ -87,16 +101,10 @@ func TestResolveWeightedUpstream(t *testing.T) {
 }
 
 func TestProxyRoutesToSelectedUpstream(t *testing.T) {
-	primaryUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("primary"))
-	}))
-	defer primaryUpstream.Close()
+	primaryUpstream := newFakeUpstreamServer(t, "primary")
+	canaryUpstream := newFakeUpstreamServer(t, "canary")
 
-	canaryUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("canary"))
-	}))
+	defer primaryUpstream.Close()
 	defer canaryUpstream.Close()
 
 	primaryURL := mustParseURL(t, primaryUpstream.URL)
