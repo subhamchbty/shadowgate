@@ -12,13 +12,17 @@ import (
 )
 
 func New(cfg *config.Config) *httputil.ReverseProxy {
+	r := &router{
+		cfg:  cfg,
+		intN: rand.IntN,
+	}
 
 	// 100 idle connections per host, with a total of 200, is enough for two upstreams (primary and canary) at 100 each.
 	// When adding a new shadow as a third upstream, raising MaxIdleConns to 300 is preferred
 	// or the total becomes the limit.
 	return &httputil.ReverseProxy{
 		Rewrite: func(req *httputil.ProxyRequest) {
-			target := resolveWeightedUpstream(cfg)
+			target := r.resolveWeightedUpstream()
 			req.SetURL(target)
 			req.SetXForwarded()
 		},
@@ -33,16 +37,21 @@ func New(cfg *config.Config) *httputil.ReverseProxy {
 	}
 }
 
-func resolveWeightedUpstream(cfg *config.Config) *url.URL {
-	if cfg.Canary == nil {
-		return cfg.Primary.URL
+type router struct {
+	cfg  *config.Config
+	intN func(int) int
+}
+
+func (r *router) resolveWeightedUpstream() *url.URL {
+	if r.cfg.Canary == nil {
+		return r.cfg.Primary.URL
 	}
 
-	n := rand.IntN(100)
+	n := r.intN(100)
 
-	if n < cfg.Canary.Weight {
-		return cfg.Canary.URL.URL
+	if n < r.cfg.Canary.Weight {
+		return r.cfg.Canary.URL.URL
 	}
 
-	return cfg.Primary.URL
+	return r.cfg.Primary.URL
 }
