@@ -1,8 +1,11 @@
 package proxy
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/subhamchbty/shadowgate/internal/config"
 )
@@ -78,6 +81,75 @@ func TestResolveWeightedUpstream(t *testing.T) {
 			got := r.resolveWeightedUpstream()
 			if got != tc.want {
 				t.Errorf("resolveWeightedUpstream() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProxyRoutesToSelectedUpstream(t *testing.T) {
+	primaryUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("primary"))
+	}))
+	defer primaryUpstream.Close()
+
+	canaryUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("canary"))
+	}))
+	defer canaryUpstream.Close()
+
+	primaryURL := mustParseURL(t, primaryUpstream.URL)
+	canaryURL := mustParseURL(t, canaryUpstream.URL)
+
+	cfg := &config.Config{
+		Primary: config.URL{URL: primaryURL},
+		Canary:  &config.CanaryConfig{URL: config.URL{URL: canaryURL}, Weight: 50},
+		Timeouts: config.Timeouts{
+			Dial:           2 * time.Second,
+			TLSHandshake:   2 * time.Second,
+			ResponseHeader: 2 * time.Second,
+			Write:          10 * time.Second,
+		},
+	}
+
+	cases := []struct {
+		name string
+		roll int
+		want string
+	}{
+		{
+			name: "roll < weight, should route to canary",
+			roll: 25,
+			want: "canary",
+		},
+		{
+			name: "roll >= weight, should route to primary",
+			roll: 75,
+			want: "primary",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := newProxy(cfg, func(n int) int {
+				if n != 100 {
+					t.Errorf("intN called with %d, want 100", n)
+				}
+				return tc.roll
+			})
+
+			req := httptest.NewRequest("GET", "/test", nil)
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("handler returned wrong status code: got %v want %v", rec.Code, http.StatusOK)
+			}
+
+			if rec.Body.String() != tc.want {
+				t.Errorf("handler returned unexpected body: got %v want %v", rec.Body.String(), tc.want)
 			}
 		})
 	}
