@@ -20,12 +20,16 @@ func main() {
 		log.Fatalf("failed to load config: %v", err)
 	}
 
-	proxy := proxy.New(cfg)
+	handler := proxy.New(cfg)
 
-	log.Printf("Gateway listening on %s, forwarding to %s", cfg.Listen, cfg.Primary)
+	if cfg.Canary != nil {
+		log.Printf("Starting gateway on %s with primary %s and canary %s (weight %d)", cfg.Listen, cfg.Primary.URL, cfg.Canary.URL.URL, cfg.Canary.Weight)
+	} else {
+		log.Printf("Starting gateway on %s with primary %s", cfg.Listen, cfg.Primary.URL)
+	}
 	server := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           proxy,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,    // 5 s for headers catches stalling clients quickly
 		ReadTimeout:       30 * time.Second,   // 30 s total leaves room for a slow upload
 		WriteTimeout:      cfg.Timeouts.Write, // should be greater than the upstream server's default response time to avoid premature timeouts
