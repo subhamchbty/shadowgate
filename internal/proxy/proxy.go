@@ -12,10 +12,11 @@ import (
 )
 
 func New(cfg *config.Config) *httputil.ReverseProxy {
-	r := &router{
-		cfg:  cfg,
-		intN: rand.IntN,
-	}
+	return newProxy(cfg, rand.IntN)
+}
+
+func newProxy(cfg *config.Config, intN func(int) int) *httputil.ReverseProxy {
+	r := &router{cfg: cfg, intN: intN}
 
 	// 100 idle connections per host, with a total of 200, is enough for two upstreams (primary and canary) at 100 each.
 	// When adding a new shadow as a third upstream, raising MaxIdleConns to 300 is preferred
