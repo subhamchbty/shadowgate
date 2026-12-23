@@ -415,10 +415,6 @@ On Windows, run `scripts/loadtest.sh` inside WSL: it is a Bash script and reload
 
 CI runs `gofmt`, `go vet` and `go test -race`, and builds both images, on every pull request.
 
-Pushing a tag such as `v0.1.0` releases it: the release workflow runs the tests, publishes a GitHub release with
-binaries and checksums (built by [GoReleaser](https://goreleaser.com) from `.goreleaser.yaml`), and pushes the image
-to `ghcr.io/subhamchbty/weir`. A tag with a suffix, such as `v0.2.0-rc.1`, is published as a pre-release.
-
 ## Contributing
 
 Issues and pull requests are welcome. Please make sure `gofmt`, `go vet` and `go test -race ./...` pass, and add tests
