@@ -304,3 +304,21 @@ func TestReadyz(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthcheck(t *testing.T) {
+	code := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }))
+	defer srv.Close()
+
+	if got := healthcheck(srv.URL); got != 0 {
+		t.Errorf("healthcheck on 200 = %d, want 0", got)
+	}
+	code = http.StatusServiceUnavailable
+	if got := healthcheck(srv.URL); got != 1 {
+		t.Errorf("healthcheck on 503 = %d, want 1", got)
+	}
+	srv.Close()
+	if got := healthcheck(srv.URL); got != 1 {
+		t.Errorf("healthcheck with nothing listening = %d, want 1", got)
+	}
+}

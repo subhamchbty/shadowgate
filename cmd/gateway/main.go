@@ -24,9 +24,14 @@ import (
 )
 
 func main() {
-	var cfgPath string
+	var cfgPath, checkURL string
 	flag.StringVar(&cfgPath, "config", "config.yaml", "Path to config file")
+	flag.StringVar(&checkURL, "healthcheck", "", "Instead of serving, GET this URL and exit 0 if it answers 200, 1 otherwise (for container health checks in images without curl)")
 	flag.Parse()
+
+	if checkURL != "" {
+		os.Exit(healthcheck(checkURL))
+	}
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -185,6 +190,24 @@ func (a *app) shutdown(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// healthcheck GETs url and returns the process exit code: 0 for a 200, 1 for anything else. The distroless image has
+// no shell or curl, so a container health check runs the gateway binary itself in this mode, typically against
+// /readyz.
+func healthcheck(url string) int {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintln(os.Stderr, resp.Status)
+		return 1
+	}
+	return 0
 }
 
 // reloader is the part of the gateway that takes a new config.
