@@ -1,3 +1,5 @@
+<div align="center">
+
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
@@ -5,11 +7,16 @@
   </picture>
 </h1>
 
+**A reverse proxy for releasing new versions of HTTP services safely.**<br>
+Canary routing, traffic shadowing with response diffing, and circuit breakers.
+
+[Quick start](#quick-start) · [Installation](#installation) · [Configuration](#configuration) · [Operations](#operations) · [How it works](#how-it-works)
+
 [![CI](https://github.com/subhamchbty/weir/actions/workflows/ci.yml/badge.svg)](https://github.com/subhamchbty/weir/actions/workflows/ci.yml)
+[![Go version](https://img.shields.io/github/go-mod/go-version/subhamchbty/weir)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A reverse proxy for releasing new versions of HTTP services safely, with canary routing, traffic shadowing with
-response diffing, and circuit breakers.
+</div>
 
 Put weir in front of a service and point it at the current version (the **primary**). Then:
 
