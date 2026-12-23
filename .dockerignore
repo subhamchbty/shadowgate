@@ -1,0 +1,14 @@
+.git
+.github
+.gitignore
+.dockerignore
+Dockerfile
+docker-compose.yml
+TASKS.md
+*.md
+bin/
+*.test
+*.out
+.DS_Store
+.vscode/
+.idea/
