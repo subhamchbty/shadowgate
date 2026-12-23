@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,11 @@ func TestConfigValidate(t *testing.T) {
 		{name: "zero workers", mutate: func(c *Config) { c.Shadow.Workers = 0 }, wantErrs: []string{"shadow workers"}},
 		{name: "zero queue size", mutate: func(c *Config) { c.Shadow.QueueSize = 0 }, wantErrs: []string{"shadow queue size"}},
 
+		{name: "custom shadow methods", mutate: func(c *Config) { c.Shadow.Methods = []string{"GET", "POST"} }},
+		{name: "empty shadow method", mutate: func(c *Config) { c.Shadow.Methods = []string{""} }, wantErrs: []string{"empty method"}},
+		{name: "lower case shadow method", mutate: func(c *Config) { c.Shadow.Methods = []string{"get"} }, wantErrs: []string{"must be upper case"}},
+		{name: "shadow method with space", mutate: func(c *Config) { c.Shadow.Methods = []string{"GET POST"} }, wantErrs: []string{"whitespace"}},
+
 		{name: "negative dial timeout", mutate: func(c *Config) { c.Timeouts.Dial = -1 }, wantErrs: []string{"dial timeout"}},
 		{name: "zero TLS handshake timeout", mutate: func(c *Config) { c.Timeouts.TLSHandshake = 0 }, wantErrs: []string{"TLS handshake timeout must"}},
 		{name: "negative response header timeout", mutate: func(c *Config) { c.Timeouts.ResponseHeader = -1 }, wantErrs: []string{"response header timeout must"}},
@@ -150,6 +156,7 @@ shadow:
   max_body_bytes: 1048576
   workers: 4
   queue_size: 100
+  methods: ["GET", "PUT"]
 timeouts:
   dial: 2s
   tls_handshake: 2s
@@ -185,6 +192,7 @@ func TestLoadConfig(t *testing.T) {
 		MaxBodyBytes: 1 << 20,
 		Workers:      4,
 		QueueSize:    100,
+		Methods:      []string{"GET", "PUT"},
 	}
 	if cfg.Shadow == nil {
 		t.Fatal("Shadow = nil, want a shadow config")
@@ -194,7 +202,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 	gotShadow := *cfg.Shadow
 	gotShadow.URL = URL{}
-	if gotShadow != wantShadow {
+	if !reflect.DeepEqual(gotShadow, wantShadow) {
 		t.Errorf("Shadow = %+v, want %+v", gotShadow, wantShadow)
 	}
 
@@ -243,4 +251,15 @@ func TestLoadConfigErrors(t *testing.T) {
 			t.Errorf("Load() error = %v, want fs.ErrNotExist", err)
 		}
 	})
+}
+
+func TestShadowAllowedMethods(t *testing.T) {
+	if got := (&ShadowConfig{}).AllowedMethods(); !reflect.DeepEqual(got, DefaultShadowMethods) {
+		t.Errorf("AllowedMethods() with none configured = %v, want %v", got, DefaultShadowMethods)
+	}
+
+	want := []string{"GET", "POST"}
+	if got := (&ShadowConfig{Methods: want}).AllowedMethods(); !reflect.DeepEqual(got, want) {
+		t.Errorf("AllowedMethods() = %v, want %v", got, want)
+	}
 }

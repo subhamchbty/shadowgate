@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -57,6 +58,19 @@ type ShadowConfig struct {
 	MaxBodyBytes int64         `yaml:"max_body_bytes"` // requests with a larger body are not mirrored
 	Workers      int           `yaml:"workers"`        // fixed number of goroutines sending shadow requests
 	QueueSize    int           `yaml:"queue_size"`     // shadow requests waiting for a worker; more are dropped
+	Methods      []string      `yaml:"methods"`        // methods that may be mirrored; defaults to DefaultShadowMethods
+}
+
+// DefaultShadowMethods are the methods mirrored when none are configured. Only safe methods are on by default:
+// mirroring a POST would run its side effect (a payment, an email) a second time on the shadow.
+var DefaultShadowMethods = []string{"GET", "HEAD"}
+
+// AllowedMethods returns the configured methods, or DefaultShadowMethods when none are configured.
+func (s *ShadowConfig) AllowedMethods() []string {
+	if len(s.Methods) == 0 {
+		return DefaultShadowMethods
+	}
+	return s.Methods
 }
 
 type Timeouts struct {
@@ -146,6 +160,18 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	}
 	if s.QueueSize <= 0 {
 		errs = append(errs, fmt.Errorf("shadow queue size must be greater than 0, got %d", s.QueueSize))
+	}
+
+	for _, m := range s.Methods {
+		switch {
+		case m == "":
+			errs = append(errs, errors.New("shadow methods must not contain an empty method"))
+		case strings.ContainsAny(m, " \t"):
+			errs = append(errs, fmt.Errorf("shadow method %q must not contain whitespace", m))
+		case m != strings.ToUpper(m):
+			// Methods are case-sensitive, so "get" would silently never match a GET request.
+			errs = append(errs, fmt.Errorf("shadow method %q must be upper case (methods are case-sensitive)", m))
+		}
 	}
 
 	return errs
