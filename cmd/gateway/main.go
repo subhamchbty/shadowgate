@@ -158,6 +158,10 @@ func (a *app) run(ctx context.Context) error {
 	sctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeouts.ShutdownTimeout())
 	defer cancel()
 	a.draining.Store(true)
+	// Clients on persistent connections, load balancers included, would keep sending on them until Shutdown closes
+	// them all at once. Without keep-alives each response carries Connection: close, so clients move to another
+	// instance one by one during the drain delay.
+	a.server.SetKeepAlivesEnabled(false)
 	// After a server failure there is nothing to keep serving, so the delay is skipped.
 	if d := a.cfg.Timeouts.DrainDelay; d > 0 && err == nil {
 		a.log.Info("draining: /readyz reports 503, still serving", slog.String("for", d.String()))

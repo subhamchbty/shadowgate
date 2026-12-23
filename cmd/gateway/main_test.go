@@ -271,6 +271,15 @@ func TestAppDrainsBeforeClosing(t *testing.T) {
 	if got := status(proxied); got != http.StatusOK {
 		t.Errorf("new request during the drain delay = %d, want 200: the listener must stay open", got)
 	}
+	// Keep-alives are off while draining, so clients reconnect elsewhere instead of reusing this connection.
+	if resp, err := http.Get(proxied); err != nil {
+		t.Errorf("request during the drain delay: %v", err)
+	} else {
+		resp.Body.Close()
+		if !resp.Close {
+			t.Error("response during the drain delay did not carry Connection: close")
+		}
+	}
 
 	if err := <-stopped; err != nil {
 		t.Errorf("run() = %v, want nil", err)

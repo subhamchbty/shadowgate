@@ -160,7 +160,9 @@ data. Query values are left out of logs for the same reason.
   - **Breakers:** a breaker whose upstream URL or settings changed starts over, closed.
 - **SIGTERM / SIGINT** shuts down gracefully, all within `timeouts.shutdown` (25s by default):
   1. `/readyz` on the metrics listener turns from 200 to 503, and the proxy keeps serving for `timeouts.drain_delay`.
-     That gives load balancers time to stop sending new connections, which would otherwise be refused.
+     That gives load balancers time to stop sending new connections, which would otherwise be refused. Keep-alives
+     are turned off at the same time, so each response carries `Connection: close` and clients on persistent
+     connections move elsewhere one by one, not all at once when the listener closes.
   2. The listener closes and requests in flight finish.
   3. The shadow queue drains, and the metrics server stops.
 
