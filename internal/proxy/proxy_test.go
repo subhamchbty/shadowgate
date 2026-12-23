@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/subhamchbty/shadowgate/internal/config"
+	"github.com/subhamchbty/shadowgate/internal/shadow"
 )
 
 func mustParseURL(t *testing.T, s string) *url.URL {
@@ -140,7 +141,7 @@ func TestProxyRoutesToSelectedUpstream(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := newProxy(cfg, func(n int) int {
+			handler := newGateway(cfg, func(n int) int {
 				if n != 100 {
 					t.Errorf("intN called with %d, want 100", n)
 				}
@@ -160,5 +161,52 @@ func TestProxyRoutesToSelectedUpstream(t *testing.T) {
 				t.Errorf("handler returned unexpected body: got %v want %v", rec.Body.String(), tc.want)
 			}
 		})
+	}
+}
+
+func TestGatewayMirrorsToShadow(t *testing.T) {
+	primary := newFakeUpstreamServer(t, "primary")
+	defer primary.Close()
+
+	shadowGot := make(chan string, 1)
+	shadowUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		shadowGot <- r.URL.Path + " " + r.Header.Get(shadow.Header)
+		w.Write([]byte("shadow"))
+	}))
+	defer shadowUpstream.Close()
+
+	cfg := &config.Config{
+		Primary: config.URL{URL: mustParseURL(t, primary.URL)},
+		Shadow: &config.ShadowConfig{
+			URL:          config.URL{URL: mustParseURL(t, shadowUpstream.URL)},
+			SampleRate:   1,
+			Timeout:      time.Second,
+			MaxBodyBytes: 1024,
+			Workers:      1,
+			QueueSize:    10,
+		},
+		Timeouts: config.Timeouts{
+			Dial:           2 * time.Second,
+			TLSHandshake:   2 * time.Second,
+			ResponseHeader: 2 * time.Second,
+			Write:          10 * time.Second,
+		},
+	}
+	g := newGateway(cfg, func(int) int { return 0 })
+	defer g.Close()
+
+	rec := httptest.NewRecorder()
+	g.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/test", nil))
+
+	if rec.Body.String() != "primary" {
+		t.Errorf("client got %q, want the primary's response", rec.Body.String())
+	}
+	select {
+	case got := <-shadowGot:
+		if got != "/test true" {
+			t.Errorf("shadow received %q, want %q", got, "/test true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shadow received nothing")
 	}
 }
