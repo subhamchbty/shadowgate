@@ -31,9 +31,10 @@ type Shadower struct {
 	failed atomic.Uint64
 }
 
-// New starts the shadow workers. Call Close to stop them.
-func New(cfg *config.ShadowConfig, client *http.Client) *Shadower {
-	return newShadower(cfg, client, rand.Float64)
+// New starts the shadow workers, with an HTTP client of their own. timeouts supplies the dial and TLS handshake
+// limits. Call Close to stop the workers.
+func New(cfg *config.ShadowConfig, timeouts config.Timeouts) *Shadower {
+	return newShadower(cfg, newClient(cfg, timeouts), rand.Float64)
 }
 
 func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func() float64) *Shadower {

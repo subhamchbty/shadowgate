@@ -27,8 +27,7 @@ func newGateway(cfg *config.Config, intN func(int) int) *Gateway {
 	r := &router{cfg: cfg, intN: intN}
 
 	// 100 idle connections per host, with a total of 200, is enough for two upstreams (primary and canary) at 100 each.
-	// When adding a new shadow as a third upstream, raising MaxIdleConns to 300 is preferred
-	// or the total becomes the limit.
+	// The shadow has a transport of its own, so it never takes connections from this pool.
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: cfg.Timeouts.Dial}).DialContext, // Set a timeout for establishing connections
 		TLSHandshakeTimeout:   cfg.Timeouts.TLSHandshake,
@@ -50,7 +49,7 @@ func newGateway(cfg *config.Config, intN func(int) int) *Gateway {
 	}
 
 	if cfg.Shadow != nil {
-		g.shadow = shadow.New(cfg.Shadow, &http.Client{Transport: transport})
+		g.shadow = shadow.New(cfg.Shadow, cfg.Timeouts)
 	}
 
 	return g

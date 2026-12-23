@@ -3,6 +3,7 @@ package shadow
 import (
 	"context"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -49,7 +50,7 @@ func TestMirror(t *testing.T) {
 	srv, got := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Methods = []string{"POST"}
-	s := New(cfg, srv.Client())
+	s := newShadower(cfg, srv.Client(), rand.Float64)
 
 	req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader("payload"))
 	s.Mirror(req)
@@ -126,7 +127,7 @@ func TestMirrorSampleRate(t *testing.T) {
 func TestSendCountsFailures(t *testing.T) {
 	srv, _ := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
-	s := New(cfg, srv.Client())
+	s := newShadower(cfg, srv.Client(), rand.Float64)
 	srv.Close() // nothing is listening any more
 
 	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
@@ -150,7 +151,7 @@ func TestMirrorOutlivesClientRequest(t *testing.T) {
 		gotValue <- r.Context().Value(ctxKey{})
 		return base.RoundTrip(r)
 	})
-	s := New(shadowConfig(t, srv.URL), client)
+	s := newShadower(shadowConfig(t, srv.URL), client, rand.Float64)
 
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "request-id"))
 	req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
@@ -181,7 +182,7 @@ func TestSendTimesOut(t *testing.T) {
 
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Timeout = 50 * time.Millisecond
-	s := New(cfg, srv.Client())
+	s := newShadower(cfg, srv.Client(), rand.Float64)
 
 	start := time.Now()
 	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
