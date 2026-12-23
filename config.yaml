@@ -3,6 +3,13 @@ primary: "http://localhost:9001"
 canary:
   url: "http://localhost:9002"
   weight: 20
+shadow:
+  url: "http://localhost:9003"
+  sample_rate: 1.0
+  timeout: 2s
+  max_body_bytes: 1048576
+  workers: 8
+  queue_size: 1000
 timeouts:
   dial: 2s
   tls_handshake: 2s

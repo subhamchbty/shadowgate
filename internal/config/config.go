@@ -39,12 +39,24 @@ type Config struct {
 	Listen   string        `yaml:"listen"`
 	Primary  URL           `yaml:"primary"`
 	Canary   *CanaryConfig `yaml:"canary"`
+	Shadow   *ShadowConfig `yaml:"shadow"`
 	Timeouts Timeouts      `yaml:"timeouts"`
 }
 
 type CanaryConfig struct {
 	URL    URL `yaml:"url"`
 	Weight int `yaml:"weight"`
+}
+
+// ShadowConfig describes the upstream that receives a copy of live traffic.
+// Its responses are never returned to the client.
+type ShadowConfig struct {
+	URL          URL           `yaml:"url"`
+	SampleRate   float64       `yaml:"sample_rate"`    // fraction of eligible requests to mirror, 0.0 to 1.0
+	Timeout      time.Duration `yaml:"timeout"`        // hard limit on one shadow request, independent of the client
+	MaxBodyBytes int64         `yaml:"max_body_bytes"` // requests with a larger body are not mirrored
+	Workers      int           `yaml:"workers"`        // fixed number of goroutines sending shadow requests
+	QueueSize    int           `yaml:"queue_size"`     // shadow requests waiting for a worker; more are dropped
 }
 
 type Timeouts struct {
@@ -75,6 +87,10 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if c.Shadow != nil {
+		errs = append(errs, c.Shadow.validate(c)...)
+	}
+
 	if c.Timeouts.Dial <= 0 {
 		errs = append(errs, errors.New("dial timeout must be greater than 0"))
 	}
@@ -98,6 +114,41 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+func (s *ShadowConfig) validate(c *Config) []error {
+	var errs []error
+
+	if s.URL.URL == nil {
+		errs = append(errs, errors.New("shadow URL is required"))
+	} else {
+		// Mirroring to an upstream that already serves live traffic would send it every request twice.
+		if c.Primary.URL != nil && s.URL.String() == c.Primary.URL.String() {
+			errs = append(errs, errors.New("shadow URL must differ from the primary URL"))
+		}
+		if c.Canary != nil && c.Canary.URL.URL != nil && s.URL.String() == c.Canary.URL.String() {
+			errs = append(errs, errors.New("shadow URL must differ from the canary URL"))
+		}
+	}
+
+	// Written as a negated range so that NaN is rejected too.
+	if !(s.SampleRate >= 0 && s.SampleRate <= 1) {
+		errs = append(errs, fmt.Errorf("shadow sample rate must be between 0 and 1, got %v", s.SampleRate))
+	}
+	if s.Timeout <= 0 {
+		errs = append(errs, errors.New("shadow timeout must be greater than 0"))
+	}
+	if s.MaxBodyBytes < 0 {
+		errs = append(errs, fmt.Errorf("shadow max body bytes must not be negative, got %d", s.MaxBodyBytes))
+	}
+	if s.Workers <= 0 {
+		errs = append(errs, fmt.Errorf("shadow workers must be greater than 0, got %d", s.Workers))
+	}
+	if s.QueueSize <= 0 {
+		errs = append(errs, fmt.Errorf("shadow queue size must be greater than 0, got %d", s.QueueSize))
+	}
+
+	return errs
 }
 
 func Load(path string) (*Config, error) {
