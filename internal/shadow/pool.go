@@ -94,6 +94,10 @@ func (p *pool) work() {
 }
 
 // observe adds one send duration to the moving average, weighting the newest send 1/8.
+//
+// Known race, left on purpose: if two workers finish their first sends at the same time, one can win the Swap and
+// the other can run its compare-and-swap before the winner's Store, which then overwrites it. One sample is lost
+// once, at startup; the average is an estimate either way, so it does no harm.
 func (p *pool) observe(d time.Duration) {
 	if !p.measured.Swap(true) {
 		p.latency.Store(int64(d)) // the first real measurement replaces the initial estimate
