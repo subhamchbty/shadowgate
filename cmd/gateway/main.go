@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -45,6 +47,12 @@ func main() {
 	if cfg.Shadow != nil {
 		log.Printf("Mirroring %v requests to shadow %s (%v%% sampled)", cfg.Shadow.AllowedMethods(), cfg.Shadow.URL, cfg.Shadow.SamplePercent)
 	}
+	// SIGHUP reloads the config file. The channel holds one signal, so several sent during a reload cause one
+	// more reload, not one each.
+	sighup := make(chan os.Signal, 1)
+	signal.Notify(sighup, syscall.SIGHUP)
+	go reloadOnSignal(sighup, cfgPath, handler, logger)
+
 	if cfg.MetricsListen != "" {
 		log.Printf("Serving metrics on %s/metrics", cfg.MetricsListen)
 		go func() { log.Fatal(newMetricsServer(cfg.MetricsListen, reg).ListenAndServe()) }()
@@ -59,6 +67,26 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 	log.Fatal(server.ListenAndServe())
+}
+
+// reloader is the part of the gateway that takes a new config.
+type reloader interface {
+	Reload(*config.Config)
+}
+
+// reloadOnSignal reloads the config at path each time a signal arrives, until sig is closed. A file that cannot be
+// read or is invalid is logged and ignored, and the running config stays in place, so a typo in an edit never
+// takes the gateway down or half-applies.
+func reloadOnSignal(sig <-chan os.Signal, path string, g reloader, log *slog.Logger) {
+	for range sig {
+		cfg, err := config.Load(path)
+		if err != nil {
+			log.Error("config reload failed, keeping the running config", slog.String("path", path), slog.String("error", err.Error()))
+			continue
+		}
+		g.Reload(cfg)
+		log.Info("config reloaded", slog.String("path", path))
+	}
 }
 
 // newMetricsServer serves /metrics on its own address. Keeping it off the proxy's listener means a request for

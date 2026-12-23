@@ -240,3 +240,33 @@ func TestRouterSetReplacesRoutes(t *testing.T) {
 		t.Errorf("after removing the canary: pick() = %q %v, want %q %v", got.name, got.url, primaryName, otherURL)
 	}
 }
+
+func TestGatewayReloadSwitchesUpstream(t *testing.T) {
+	primary := newFakeUpstreamServer(t, "primary")
+	defer primary.Close()
+	canary := newFakeUpstreamServer(t, "canary")
+	defer canary.Close()
+
+	cfg := &config.Config{
+		Primary:  config.URL{URL: mustParseURL(t, primary.URL)},
+		Timeouts: config.Timeouts{Dial: time.Second, TLSHandshake: time.Second, ResponseHeader: time.Second, Write: 5 * time.Second},
+	}
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
+	defer g.Close()
+
+	serve := func() string {
+		rec := httptest.NewRecorder()
+		g.ServeHTTP(rec, httptest.NewRequest("GET", "/test", nil))
+		return rec.Body.String()
+	}
+	if got := serve(); got != "primary" {
+		t.Fatalf("before reload: got %q, want primary", got)
+	}
+
+	next := *cfg
+	next.Canary = &config.CanaryConfig{URL: config.URL{URL: mustParseURL(t, canary.URL)}, Weight: 100}
+	g.Reload(&next)
+	if got := serve(); got != "canary" {
+		t.Errorf("after reload: got %q, want canary", got)
+	}
+}

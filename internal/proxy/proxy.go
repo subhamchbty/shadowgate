@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -24,6 +25,8 @@ type Gateway struct {
 	log     *slog.Logger
 	proxy   *httputil.ReverseProxy
 	shadow  *shadow.Shadower // nil when no shadow is configured
+
+	reloadMu sync.Mutex // serializes Reload
 }
 
 // New builds the gateway. Shadow mismatches are logged to log, and metrics are registered with reg.
@@ -199,4 +202,12 @@ func (g *Gateway) Close() {
 		g.shadow.Close()
 	}
 	g.proxy.Transport.(*http.Transport).CloseIdleConnections()
+}
+
+// Reload switches the gateway to cfg, which must already be valid (config.Load validates it). Requests in flight
+// finish with the routes they started with; the next request uses the new ones. Safe to call while serving.
+func (g *Gateway) Reload(cfg *config.Config) {
+	g.reloadMu.Lock()
+	defer g.reloadMu.Unlock()
+	g.router.set(cfg)
 }
