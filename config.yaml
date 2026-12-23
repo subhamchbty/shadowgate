@@ -17,6 +17,8 @@ shadow:
   max_queue_wait: 500ms      # skip requests that waited longer; also bounds the shutdown drain
   compare:
     max_body_bytes: 1048576  # how much of each response body is kept for comparison; if left out it is 0 and bodies are not compared
+    # Fields that always differ between versions; a pattern also covers everything below it. * is any key or index.
+    ignore_fields: ["version", "latency_ms", "error_rate"]
 timeouts:
   dial: 2s
   tls_handshake: 2s

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/subhamchbty/shadowgate/internal/diff"
 )
 
 type URL struct{ *url.URL }
@@ -75,6 +77,9 @@ type CompareConfig struct {
 	// MaxBodyBytes is how much of each response body (primary and shadow) is kept for comparison. A longer body is
 	// compared by status and latency only. Left out, it is 0 and bodies are not compared at all.
 	MaxBodyBytes int64 `yaml:"max_body_bytes"`
+	// IgnoreFields names JSON fields left out of the body comparison, such as timestamps and request IDs that
+	// always differ. See diff.ParsePattern for the syntax.
+	IgnoreFields []string `yaml:"ignore_fields"`
 }
 
 // DefaultShadowMethods are the methods mirrored when none are configured. Only safe methods are on by default:
@@ -172,6 +177,9 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	}
 	if s.MaxBodyBytes < 0 {
 		errs = append(errs, fmt.Errorf("shadow max body bytes must not be negative, got %d", s.MaxBodyBytes))
+	}
+	if _, err := diff.New(s.Compare.IgnoreFields); err != nil {
+		errs = append(errs, fmt.Errorf("shadow compare ignore fields: %w", err))
 	}
 	if s.Compare.MaxBodyBytes < 0 {
 		errs = append(errs, fmt.Errorf("shadow compare max body bytes must not be negative, got %d", s.Compare.MaxBodyBytes))

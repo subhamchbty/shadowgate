@@ -106,6 +106,8 @@ func TestConfigValidate(t *testing.T) {
 			c.Shadow.Compare.MaxBodyBytes = 1 << 20
 			c.Shadow.MaxQueuedBytes = 2<<20 - 1
 		}, wantErrs: []string{"must be at least"}},
+		{name: "valid ignore fields", mutate: func(c *Config) { c.Shadow.Compare.IgnoreFields = []string{"version", "items[*].id", "user.*.at"} }},
+		{name: "invalid ignore field", mutate: func(c *Config) { c.Shadow.Compare.IgnoreFields = []string{"items[x]"} }, wantErrs: []string{"ignore fields", "items[x]"}},
 		{name: "negative compare max body bytes", mutate: func(c *Config) { c.Shadow.Compare.MaxBodyBytes = -1 }, wantErrs: []string{"compare max body bytes must not be negative"}},
 		{name: "max queued bytes below max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes - 1 }, wantErrs: []string{"must be at least max body bytes"}},
 		{name: "max queued bytes equal to max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes }},
@@ -188,6 +190,7 @@ shadow:
   methods: ["GET", "PUT"]
   compare:
     max_body_bytes: 65536
+    ignore_fields: ["version", "meta.*"]
 timeouts:
   dial: 2s
   tls_handshake: 2s
@@ -226,7 +229,7 @@ func TestLoadConfig(t *testing.T) {
 		MaxQueuedBytes: 8 << 20,
 		MaxQueueWait:   500 * time.Millisecond,
 		Methods:        []string{"GET", "PUT"},
-		Compare:        CompareConfig{MaxBodyBytes: 64 << 10},
+		Compare:        CompareConfig{MaxBodyBytes: 64 << 10, IgnoreFields: []string{"version", "meta.*"}},
 	}
 	if cfg.Shadow == nil {
 		t.Fatal("Shadow = nil, want a shadow config")
