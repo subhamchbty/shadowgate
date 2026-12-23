@@ -28,7 +28,7 @@ func main() {
 		log.Printf("Starting gateway on %s with primary %s", cfg.Listen, cfg.Primary.URL)
 	}
 	if cfg.Shadow != nil {
-		log.Printf("Mirroring %v requests to shadow %s (sample rate %v)", cfg.Shadow.AllowedMethods(), cfg.Shadow.URL, cfg.Shadow.SampleRate)
+		log.Printf("Mirroring %v requests to shadow %s (%v%% sampled)", cfg.Shadow.AllowedMethods(), cfg.Shadow.URL, cfg.Shadow.SamplePercent)
 	}
 	server := &http.Server{
 		Addr:              cfg.Listen,

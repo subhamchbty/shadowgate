@@ -37,7 +37,7 @@ func validConfig(t *testing.T) *Config {
 		Canary:  &CanaryConfig{URL: URL{URL: canaryURL}, Weight: 50},
 		Shadow: &ShadowConfig{
 			URL:            URL{URL: shadowURL},
-			SampleRate:     0.5,
+			SamplePercent:  50,
 			Timeout:        time.Second,
 			MaxBodyBytes:   1 << 20,
 			Workers:        4,
@@ -77,11 +77,12 @@ func TestConfigValidate(t *testing.T) {
 		{name: "shadow URL equals primary", mutate: func(c *Config) { c.Shadow.URL.URL = c.Primary.URL }, wantErrs: []string{"differ from the primary"}},
 		{name: "shadow URL equals canary", mutate: func(c *Config) { c.Shadow.URL.URL = c.Canary.URL.URL }, wantErrs: []string{"differ from the canary"}},
 		{name: "shadow check survives a missing canary URL", mutate: func(c *Config) { c.Canary.URL.URL = nil }, wantErrs: []string{"canary URL is required"}},
-		{name: "sample rate -0.1", mutate: func(c *Config) { c.Shadow.SampleRate = -0.1 }, wantErrs: []string{"sample rate"}},
-		{name: "sample rate 0", mutate: func(c *Config) { c.Shadow.SampleRate = 0 }},
-		{name: "sample rate 1", mutate: func(c *Config) { c.Shadow.SampleRate = 1 }},
-		{name: "sample rate 1.1", mutate: func(c *Config) { c.Shadow.SampleRate = 1.1 }, wantErrs: []string{"sample rate"}},
-		{name: "sample rate NaN", mutate: func(c *Config) { c.Shadow.SampleRate = math.NaN() }, wantErrs: []string{"sample rate"}},
+		{name: "sample percent -0.1", mutate: func(c *Config) { c.Shadow.SamplePercent = -0.1 }, wantErrs: []string{"sample percent"}},
+		{name: "sample percent 0", mutate: func(c *Config) { c.Shadow.SamplePercent = 0 }},
+		{name: "sample percent 0.5", mutate: func(c *Config) { c.Shadow.SamplePercent = 0.5 }},
+		{name: "sample percent 100", mutate: func(c *Config) { c.Shadow.SamplePercent = 100 }},
+		{name: "sample percent 100.1", mutate: func(c *Config) { c.Shadow.SamplePercent = 100.1 }, wantErrs: []string{"sample percent"}},
+		{name: "sample percent NaN", mutate: func(c *Config) { c.Shadow.SamplePercent = math.NaN() }, wantErrs: []string{"sample percent"}},
 		{name: "zero shadow timeout", mutate: func(c *Config) { c.Shadow.Timeout = 0 }, wantErrs: []string{"shadow timeout"}},
 		{name: "zero max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = 0 }},
 		{name: "negative max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = -1 }, wantErrs: []string{"max body bytes"}},
@@ -157,7 +158,7 @@ canary:
   weight: 50
 shadow:
   url: "http://localhost:9003"
-  sample_rate: 0.5
+  sample_percent: 50
   timeout: 1s
   max_body_bytes: 1048576
   workers: 4
@@ -195,7 +196,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	wantShadow := ShadowConfig{
-		SampleRate:     0.5,
+		SamplePercent:  50,
 		Timeout:        time.Second,
 		MaxBodyBytes:   1 << 20,
 		Workers:        4,
@@ -239,7 +240,7 @@ func TestLoadConfigErrors(t *testing.T) {
 		{name: "primary with ftp scheme", yaml: strings.Replace(validYAML, "http://localhost:9001", "ftp://localhost:9001", 1), wantErr: "must use http or https"},
 		{name: "duration as bare number", yaml: strings.Replace(validYAML, "dial: 2s", "dial: 5", 1), wantErr: "time.Duration"},
 		{name: "shadow with unknown key", yaml: strings.Replace(validYAML, "  queue_size: 100", "  queue_size: 100\n  rate: 1", 1), wantErr: "field rate not found"},
-		{name: "shadow fails validation", yaml: strings.Replace(validYAML, "sample_rate: 0.5", "sample_rate: 2", 1), wantErr: "sample rate"},
+		{name: "shadow fails validation", yaml: strings.Replace(validYAML, "sample_percent: 50", "sample_percent: 150", 1), wantErr: "sample percent"},
 		{name: "parses but fails validation", yaml: strings.Replace(validYAML, "weight: 50", "weight: 150", 1), wantErr: "canary weight"},
 	}
 

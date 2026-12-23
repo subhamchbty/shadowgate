@@ -38,7 +38,7 @@ func shadowConfig(t *testing.T, rawURL string) *config.ShadowConfig {
 	}
 	return &config.ShadowConfig{
 		URL:            config.URL{URL: u},
-		SampleRate:     1,
+		SamplePercent:  100,
 		Timeout:        time.Second,
 		MaxBodyBytes:   16,
 		Workers:        1,
@@ -76,23 +76,23 @@ func TestMirror(t *testing.T) {
 
 func TestMirrorSkips(t *testing.T) {
 	cases := []struct {
-		name   string
-		method string
-		body   string
-		rate   float64
-		roll   float64
+		name    string
+		method  string
+		body    string
+		percent float64
+		roll    float64
 	}{
-		{name: "method not allowed", method: http.MethodPost, rate: 1, roll: 0},
-		{name: "sample rate 0", method: http.MethodGet, rate: 0, roll: 0},
-		{name: "roll not under sample rate", method: http.MethodGet, rate: 0.3, roll: 0.3},
-		{name: "body over the cap", method: http.MethodGet, body: strings.Repeat("x", 17), rate: 1, roll: 0},
+		{name: "method not allowed", method: http.MethodPost, percent: 100, roll: 0},
+		{name: "sample percent 0", method: http.MethodGet, percent: 0, roll: 0},
+		{name: "roll not under sample percent", method: http.MethodGet, percent: 30, roll: 0.3},
+		{name: "body over the cap", method: http.MethodGet, body: strings.Repeat("x", 17), percent: 100, roll: 0},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, got := newShadowServer(t)
 			cfg := shadowConfig(t, srv.URL)
-			cfg.SampleRate = tc.rate
+			cfg.SamplePercent = tc.percent
 			s := newShadower(cfg, srv.Client(), func() float64 { return tc.roll })
 
 			req := httptest.NewRequest(tc.method, "/", strings.NewReader(tc.body))
@@ -112,17 +112,17 @@ func TestMirrorSkips(t *testing.T) {
 	}
 }
 
-func TestMirrorSampleRate(t *testing.T) {
+func TestMirrorSamplePercent(t *testing.T) {
 	srv, got := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
-	cfg.SampleRate = 0.3
+	cfg.SamplePercent = 30
 	s := newShadower(cfg, srv.Client(), func() float64 { return 0.29 })
 
 	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
 	s.Close()
 
 	if len(got) != 1 {
-		t.Errorf("shadow received %d requests, want 1 for a roll under the sample rate", len(got))
+		t.Errorf("shadow received %d requests, want 1 for a roll under the sample percent", len(got))
 	}
 }
 

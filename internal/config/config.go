@@ -46,18 +46,18 @@ type Config struct {
 
 type CanaryConfig struct {
 	URL    URL `yaml:"url"`
-	Weight int `yaml:"weight"`
+	Weight int `yaml:"weight"` // percentage of requests routed to the canary, 0 to 100
 }
 
 // ShadowConfig describes the upstream that receives a copy of live traffic.
 // Its responses are never returned to the client.
 type ShadowConfig struct {
-	URL          URL           `yaml:"url"`
-	SampleRate   float64       `yaml:"sample_rate"`    // fraction of eligible requests to mirror, 0.0 to 1.0
-	Timeout      time.Duration `yaml:"timeout"`        // hard limit on one shadow request, independent of the client
-	MaxBodyBytes int64         `yaml:"max_body_bytes"` // requests with a larger body are not mirrored
-	Workers      int           `yaml:"workers"`        // fixed number of goroutines sending shadow requests
-	QueueSize    int           `yaml:"queue_size"`     // shadow requests waiting for a worker; more are dropped
+	URL           URL           `yaml:"url"`
+	SamplePercent float64       `yaml:"sample_percent"` // percentage of eligible requests to mirror, 0 to 100 (fractions allowed, e.g. 0.5)
+	Timeout       time.Duration `yaml:"timeout"`        // hard limit on one shadow request, independent of the client
+	MaxBodyBytes  int64         `yaml:"max_body_bytes"` // requests with a larger body are not mirrored
+	Workers       int           `yaml:"workers"`        // fixed number of goroutines sending shadow requests
+	QueueSize     int           `yaml:"queue_size"`     // shadow requests waiting for a worker; more are dropped
 	// MaxQueuedBytes caps the body bytes held by shadow requests that are queued or being sent; more are dropped.
 	// Without it the worst case is QueueSize × MaxBodyBytes.
 	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
@@ -154,8 +154,8 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	}
 
 	// Written as a negated range so that NaN is rejected too.
-	if !(s.SampleRate >= 0 && s.SampleRate <= 1) {
-		errs = append(errs, fmt.Errorf("shadow sample rate must be between 0 and 1, got %v", s.SampleRate))
+	if !(s.SamplePercent >= 0 && s.SamplePercent <= 100) {
+		errs = append(errs, fmt.Errorf("shadow sample percent must be between 0 and 100, got %v", s.SamplePercent))
 	}
 	if s.Timeout <= 0 {
 		errs = append(errs, errors.New("shadow timeout must be greater than 0"))

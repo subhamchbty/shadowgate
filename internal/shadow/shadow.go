@@ -40,7 +40,7 @@ func New(cfg *config.ShadowConfig, timeouts config.Timeouts) *Shadower {
 func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func() float64) *Shadower {
 	s := &Shadower{
 		target:     cfg.URL.URL,
-		sampleRate: cfg.SampleRate,
+		sampleRate: cfg.SamplePercent / 100, // as a fraction, to compare with rand.Float64 directly
 		maxBody:    cfg.MaxBodyBytes,
 		timeout:    cfg.Timeout,
 		methods:    newMethodSet(cfg.AllowedMethods()),

@@ -2,10 +2,10 @@ listen: ":8080"
 primary: "http://localhost:9001"
 canary:
   url: "http://localhost:9002"
-  weight: 20
+  weight: 20          # percent of requests routed to the canary, 0 to 100
 shadow:
   url: "http://localhost:9003"
-  sample_rate: 1.0
+  sample_percent: 100 # percent of eligible requests mirrored, 0 to 100; fractions such as 0.5 are allowed
   timeout: 2s
   max_body_bytes: 1048576
   workers: 8

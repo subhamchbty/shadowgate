@@ -43,7 +43,7 @@ func shadowedConfig(t *testing.T, primaryURL, shadowURL string, shadowTimeout ti
 		Primary: config.URL{URL: mustParseURL(t, primaryURL)},
 		Shadow: &config.ShadowConfig{
 			URL:            config.URL{URL: mustParseURL(t, shadowURL)},
-			SampleRate:     1,
+			SamplePercent:  100,
 			Timeout:        shadowTimeout,
 			MaxBodyBytes:   1024,
 			Workers:        workers,
