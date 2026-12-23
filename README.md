@@ -25,6 +25,10 @@ Put weir in front of a service and point it at the current version (the **primar
   which JSON fields its responses get wrong;
 - let circuit breakers take a failing or slow canary or shadow out of the path automatically.
 
+<p align="center">
+  <img alt="weir routing traffic to a failing canary until its breaker opens, then logging shadow response differences" src="docs/assets/demo.gif" width="800">
+</p>
+
 ## Features
 
 - **Weighted canary routing:** a configurable percentage of requests goes to the canary.
