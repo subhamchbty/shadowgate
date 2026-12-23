@@ -213,6 +213,17 @@ func TestShadowFailureIsReported(t *testing.T) {
 	}
 }
 
+// emptyReads returns (0, nil) n times before reporting EOF, as a slow stream can.
+type emptyReads struct{ n int }
+
+func (e *emptyReads) Read([]byte) (int, error) {
+	if e.n == 0 {
+		return 0, io.EOF
+	}
+	e.n--
+	return 0, nil
+}
+
 func TestReadCapped(t *testing.T) {
 	cases := []struct {
 		body          string
@@ -234,6 +245,18 @@ func TestReadCapped(t *testing.T) {
 
 	if _, truncated := readCapped(errReader{errors.New("reset")}, 10); !truncated {
 		t.Error("readCapped() of a failing body: truncated = false, want true")
+	}
+
+	// A body that pauses (an empty read) right at the limit still has more to come.
+	paused := io.MultiReader(strings.NewReader("abc"), &emptyReads{n: 2}, strings.NewReader("d"))
+	if got, truncated := readCapped(paused, 3); string(got) != "abc" || !truncated {
+		t.Errorf("readCapped() of a pausing body = %q, %v, want %q, true", got, truncated, "abc")
+	}
+
+	// An error after exactly limit bytes means the end was never confirmed.
+	cut := io.MultiReader(strings.NewReader("abc"), errReader{errors.New("reset")})
+	if _, truncated := readCapped(cut, 3); !truncated {
+		t.Error("readCapped() of a body that fails at the limit: truncated = false, want true")
 	}
 }
 

@@ -190,10 +190,11 @@ func readCapped(body io.Reader, limit int64) (b []byte, truncated bool) {
 	if err != nil {
 		return b, true
 	}
-	// Anything left means the body was longer than the limit.
+	// Anything left means the body was longer than the limit. ReadFull, unlike a single Read, does not take an
+	// empty read (0, nil) for the end of the body. Only a clean EOF proves the body is complete.
 	var one [1]byte
-	n, _ := body.Read(one[:])
-	return b, n > 0
+	n, err := io.ReadFull(body, one[:])
+	return b, n > 0 || err != io.EOF
 }
 
 // Dropped reports how many shadow requests were discarded because the queue was as deep as is useful, its byte
