@@ -100,6 +100,12 @@ func (s *Shadower) Prepare(r *http.Request, requestID string) *Pending {
 	if !s.methods.allows(r.Method) {
 		return nil
 	}
+	// A protocol upgrade (a WebSocket handshake, for example) is never mirrored. The shadow copy loses its Upgrade
+	// header with the other hop-by-hop headers, so the shadow would see a plain GET and answer something useless,
+	// and there would be nothing to compare after the handshake anyway.
+	if r.Header.Get("Upgrade") != "" {
+		return nil
+	}
 	if s.sampleRate <= 0 || s.randFloat() >= s.sampleRate {
 		return nil
 	}

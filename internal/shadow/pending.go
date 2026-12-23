@@ -29,11 +29,19 @@ func (p *Pending) MarkSent() { p.sent = time.Now() }
 
 // CaptureResponse records the primary's response and wraps resp.Body so that the body is copied, up to the compare
 // limit, as it is streamed to the client. It does not read anything itself, so the client is not delayed.
+//
+// A body that is also writable (the two-way connection of a 101 Switching Protocols response) is left as it is:
+// the reverse proxy needs its io.ReadWriteCloser to relay the upgraded connection, and a wrapper would hide it.
+// Such a body is not captured, so it is marked truncated and not compared.
 func (p *Pending) CaptureResponse(resp *http.Response) {
 	p.primary.Status = resp.StatusCode
 	p.primary.Header = resp.Header.Clone()
 	if !p.sent.IsZero() {
 		p.primary.Latency = time.Since(p.sent)
+	}
+	if _, twoWay := resp.Body.(io.ReadWriteCloser); twoWay {
+		p.primary.Truncated = true
+		return
 	}
 	resp.Body = &captureBody{ReadCloser: resp.Body, p: p}
 }
@@ -53,7 +61,7 @@ func (p *Pending) Submit() {
 		return
 	}
 	p.done = true
-	if p.primary.Err == nil && !p.bodyComplete {
+	if p.primary.Err == nil && !p.bodyComplete && !p.primary.Truncated {
 		p.primary.Truncated = true
 	}
 	t := &task{req: p.req, requestID: p.requestID, method: p.method, target: p.target, primary: p.primary}

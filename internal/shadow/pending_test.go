@@ -236,3 +236,40 @@ func TestReadCapped(t *testing.T) {
 		t.Error("readCapped() of a failing body: truncated = false, want true")
 	}
 }
+
+func TestPrepareSkipsUpgrades(t *testing.T) {
+	s, _ := newCaptureShadower(t, 100, 1<<20, "")
+
+	r := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	r.Header.Set("Connection", "Upgrade")
+	r.Header.Set("Upgrade", "websocket")
+
+	if p := s.Prepare(r, ""); p != nil {
+		p.Cancel()
+		t.Error("Prepare() of an upgrade request = non-nil, want it not mirrored")
+	}
+}
+
+// twoWayBody stands in for the connection the reverse proxy gets with a 101 response.
+type twoWayBody struct {
+	io.Reader
+	io.Writer
+	io.Closer
+}
+
+func TestCaptureLeavesTwoWayBodyAlone(t *testing.T) {
+	s, results := newCaptureShadower(t, 100, 1<<20, "")
+
+	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), "")
+	body := twoWayBody{strings.NewReader("frames"), io.Discard, io.NopCloser(nil)}
+	resp := &http.Response{StatusCode: http.StatusSwitchingProtocols, Header: http.Header{}, Body: body}
+	p.CaptureResponse(resp)
+
+	if _, ok := resp.Body.(io.ReadWriteCloser); !ok {
+		t.Fatal("CaptureResponse hid the body's io.ReadWriteCloser, which the reverse proxy needs for upgrades")
+	}
+	p.Submit()
+	if r := receive(t, results); !r.Primary.Truncated || len(r.Primary.Body) != 0 {
+		t.Errorf("primary = %q truncated=%v, want nothing captured and truncated", r.Primary.Body, r.Primary.Truncated)
+	}
+}
