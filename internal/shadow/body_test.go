@@ -29,7 +29,11 @@ func TestBufferBody(t *testing.T) {
 			// Hide the length so that the size cap, not the Content-Length shortcut, is what is tested.
 			req.ContentLength = -1
 
-			got, ok := bufferBody(req, tc.max)
+			got, err := bufferBody(req, tc.max)
+			ok := err == nil
+			if !ok && !errors.Is(err, errBodyTooLarge) {
+				t.Fatalf("bufferBody() error = %v, want errBodyTooLarge", err)
+			}
 
 			if ok != tc.wantOK {
 				t.Fatalf("bufferBody() ok = %v, want %v", ok, tc.wantOK)
@@ -52,9 +56,9 @@ func TestBufferBody(t *testing.T) {
 func TestBufferBodyNoBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 
-	got, ok := bufferBody(req, 0)
-	if !ok || got != nil {
-		t.Errorf("bufferBody() = %q, %v, want nil, true", got, ok)
+	got, err := bufferBody(req, 0)
+	if err != nil || got != nil {
+		t.Errorf("bufferBody() = %q, %v, want nil, nil", got, err)
 	}
 }
 
@@ -63,8 +67,8 @@ func TestBufferBodyContentLengthTooLarge(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", body)
 	req.ContentLength = 10
 
-	if _, ok := bufferBody(req, 5); ok {
-		t.Fatal("bufferBody() ok = true, want false for a Content-Length over the cap")
+	if _, err := bufferBody(req, 5); !errors.Is(err, errBodyTooLarge) {
+		t.Fatalf("bufferBody() error = %v, want errBodyTooLarge for a Content-Length over the cap", err)
 	}
 	if body.n != 0 {
 		t.Errorf("read %d bytes, want 0: an announced oversize body should not be read", body.n)
@@ -74,9 +78,9 @@ func TestBufferBodyContentLengthTooLarge(t *testing.T) {
 func TestBufferBodyGivesIndependentReaders(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("payload"))
 
-	got, ok := bufferBody(req, 100)
-	if !ok {
-		t.Fatal("bufferBody() ok = false, want true")
+	got, err := bufferBody(req, 100)
+	if err != nil {
+		t.Fatalf("bufferBody() error = %v", err)
 	}
 	// Draining the primary's reader must not consume the shadow's copy.
 	io.Copy(io.Discard, req.Body)
@@ -98,8 +102,8 @@ func TestBufferBodyReadError(t *testing.T) {
 	}{io.MultiReader(strings.NewReader("part"), errReader{readErr}), closer}
 	req.ContentLength = -1
 
-	if _, ok := bufferBody(req, 100); ok {
-		t.Fatal("bufferBody() ok = true, want false when the body cannot be read")
+	if _, err := bufferBody(req, 100); !errors.Is(err, readErr) {
+		t.Fatalf("bufferBody() error = %v, want the read error %v", err, readErr)
 	}
 	// The primary sees the bytes read so far and then the same error, so the proxy can fail the request properly.
 	got, err := io.ReadAll(req.Body)

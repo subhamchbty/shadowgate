@@ -2,6 +2,7 @@ package shadow
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -316,5 +317,37 @@ func TestMirrorReservesOnlyWhatTheBodyNeeds(t *testing.T) {
 	s.Mirror(req)
 	if s.Dropped() != 1 || body.n != 0 {
 		t.Errorf("Dropped() = %d, bytes read = %d, want 1 and 0", s.Dropped(), body.n)
+	}
+}
+
+func TestMirrorCountsTooLarge(t *testing.T) {
+	srv, got := newShadowServer(t)
+	cfg := shadowConfig(t, srv.URL) // MaxBodyBytes is 16
+	cfg.Methods = []string{"POST"}
+	s := newShadower(cfg, srv.Client(), rand.Float64)
+
+	declared := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 17)))
+	s.Mirror(declared) // Content-Length 17
+
+	chunked := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 17)))
+	chunked.ContentLength = -1
+	s.Mirror(chunked)
+
+	fits := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 16)))
+	s.Mirror(fits)
+
+	unreadable := httptest.NewRequest(http.MethodPost, "/", errReader{errors.New("client went away")})
+	unreadable.ContentLength = -1
+	s.Mirror(unreadable)
+	s.Close()
+
+	if n := s.TooLarge(); n != 2 {
+		t.Errorf("TooLarge() = %d, want 2 (declared and chunked); a body that fits or cannot be read is not too large", n)
+	}
+	if n := len(got); n != 1 {
+		t.Errorf("shadow received %d requests, want 1", n)
+	}
+	if n := s.Dropped(); n != 0 {
+		t.Errorf("Dropped() = %d, want 0: a body that is too large is not a drop", n)
 	}
 }

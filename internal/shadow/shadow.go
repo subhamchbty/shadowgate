@@ -4,6 +4,7 @@ package shadow
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -28,7 +29,8 @@ type Shadower struct {
 	randFloat  func() float64
 	pool       *pool
 
-	failed atomic.Uint64
+	failed   atomic.Uint64
+	tooLarge atomic.Uint64
 }
 
 // New starts the shadow workers, with an HTTP client of their own. timeouts supplies the dial and TLS handshake
@@ -69,7 +71,8 @@ func (s *Shadower) Mirror(r *http.Request) {
 	case r.Body == nil || r.Body == http.NoBody:
 		bound = 0
 	case r.ContentLength > s.maxBody:
-		return // announced too large to mirror
+		s.tooLarge.Add(1) // announced too large to mirror: nothing is reserved or read
+		return
 	case r.ContentLength >= 0:
 		bound = r.ContentLength
 	}
@@ -82,9 +85,12 @@ func (s *Shadower) Mirror(r *http.Request) {
 	}
 
 	// Reading at most bound bytes keeps the body within the reservation.
-	body, ok := bufferBody(r, bound)
-	if !ok {
+	body, err := bufferBody(r, bound)
+	if err != nil {
 		res.cancel()
+		if errors.Is(err, errBodyTooLarge) {
+			s.tooLarge.Add(1) // a chunked body that turned out larger than the cap
+		}
 		return
 	}
 
@@ -118,6 +124,10 @@ func (s *Shadower) Dropped() uint64 { return s.pool.dropped.Load() }
 // Expired reports how many shadow requests were skipped because they waited in the queue longer than the
 // configured maximum.
 func (s *Shadower) Expired() uint64 { return s.pool.expired.Load() }
+
+// TooLarge reports how many sampled requests were not mirrored because their body was larger than the cap,
+// whether the client declared it in Content-Length or it was found while reading a chunked body.
+func (s *Shadower) TooLarge() uint64 { return s.tooLarge.Load() }
 
 // Failed reports how many shadow requests got no response (connection error or timeout).
 func (s *Shadower) Failed() uint64 { return s.failed.Load() }
