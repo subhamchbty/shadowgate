@@ -1,5 +1,6 @@
 # Send SIGHUP to reload this file. A file that does not parse or validate is ignored and the running config stays.
-# A reload applies primary, canary (URL and weight, or removing it), and shadow url, sample_percent and methods.
+# A reload applies primary, canary (URL, weight and breaker, or removing it), and shadow url, sample_percent, methods
+# and breaker. A breaker whose settings or upstream URL changed starts over, closed.
 # Everything else needs a restart and is logged as such: listen, metrics_listen, timeouts, adding or removing the
 # shadow block (set sample_percent to 0 to stop mirroring instead), and the other shadow settings.
 listen: ":8080"
@@ -8,6 +9,15 @@ primary: "http://localhost:9001"
 canary:
   url: "http://localhost:9002"
   weight: 20          # percent of requests routed to the canary, 0 to 100
+  # While the canary fails or is slow, its share goes to the primary. Leave out for no breaker.
+  breaker:
+    window: 10s          # outcomes counted over the last 10s
+    min_requests: 20     # never opens on fewer outcomes than this
+    error_percent: 50    # connection errors and 5xx; 0 to leave out
+    p95_latency: 500ms   # to response headers; 0 to leave out
+    p99_latency: 2s
+    open_for: 30s        # then let probes through
+    half_open_probes: 5  # all must succeed (and be within the larger latency limit) to close
 shadow:
   url: "http://localhost:9003"
   sample_percent: 100 # percent of eligible requests mirrored, 0 to 100; fractions such as 0.5 are allowed
@@ -24,6 +34,14 @@ shadow:
     max_body_bytes: 1048576  # how much of each response body is kept for comparison; if left out it is 0 and bodies are not compared
     # Fields that always differ between versions; a pattern also covers everything below it. * is any key or index.
     ignore_fields: ["version", "latency_ms", "error_rate"]
+  # While the shadow fails or is slow, stop mirroring so it is not kept under load.
+  breaker:
+    window: 30s
+    min_requests: 20
+    error_percent: 50
+    p99_latency: 1500ms  # under the 2s timeout, so a shadow that keeps timing out trips it on latency too
+    open_for: 1m
+    half_open_probes: 3
 timeouts:
   dial: 2s
   tls_handshake: 2s

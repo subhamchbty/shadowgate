@@ -5,7 +5,8 @@ import "reflect"
 // What a reload can change.
 //
 // A reload applies the settings that are read per request: the primary and canary URLs, the canary weight (adding
-// or removing the canary included), and the shadow's URL, sample_percent and methods.
+// or removing the canary included), the shadow's URL, sample_percent and methods, and both breakers. A breaker
+// whose settings or upstream URL changed starts over, closed, since its counts were about something else.
 //
 // Everything else sizes something built once at startup, so it needs a restart: the listen addresses (the sockets
 // are already open), the timeouts (they are baked into the upstream transport), whether there is a shadow at all

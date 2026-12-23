@@ -54,3 +54,27 @@ func TestBreakerConfigValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigValidatesBreakers(t *testing.T) {
+	c := validConfig(t)
+	bad := validBreaker()
+	bad.HalfOpenProbes = 0
+	c.Canary.Breaker = &bad
+	c.Shadow.Breaker = &bad
+	err := c.Validate()
+	if err == nil {
+		t.Fatal("Validate() accepted invalid breakers")
+	}
+	for _, want := range []string{"canary breaker half open probes", "shadow breaker half open probes"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Validate() = %v, want it to mention %q", err, want)
+		}
+	}
+
+	good := validBreaker()
+	c.Canary.Breaker = &good
+	c.Shadow.Breaker = &good
+	if err := c.Validate(); err != nil {
+		t.Errorf("Validate() = %v, want valid breakers accepted", err)
+	}
+}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/subhamchbty/shadowgate/internal/config"
 	"github.com/subhamchbty/shadowgate/internal/diff"
+	"github.com/subhamchbty/shadowgate/internal/resilience"
 	"github.com/subhamchbty/shadowgate/internal/shadow"
 )
 
@@ -87,7 +88,7 @@ func TestRegisterShadow(t *testing.T) {
 	s := shadow.New(&config.ShadowConfig{
 		URL: config.URL{URL: u}, SamplePercent: 100, Timeout: time.Second, MaxBodyBytes: 4,
 		Workers: 1, QueueSize: 1, MaxQueuedBytes: 4, MaxQueueWait: time.Minute,
-	}, config.Timeouts{Dial: time.Second, TLSHandshake: time.Second}, nil)
+	}, config.Timeouts{Dial: time.Second, TLSHandshake: time.Second}, nil, nil)
 	srv.Close() // so the request below fails
 
 	if p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), ""); p != nil {
@@ -115,6 +116,41 @@ shadowgate_shadow_too_large_total 1
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want),
 		"shadowgate_shadow_dropped_total", "shadowgate_shadow_failed_total", "shadowgate_shadow_too_large_total"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestBreakerMetrics(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m := New(reg)
+	m.ObserveCanaryRejected()
+	m.ObserveCanaryRejected()
+	state := resilience.Open
+	RegisterBreakerState(reg, "canary", func() resilience.State { return state })
+	RegisterBreakerState(reg, "shadow", func() resilience.State { return resilience.Closed })
+
+	want := `
+# HELP shadowgate_breaker_state State of the upstream's circuit breaker: 0 closed, 1 half-open, 2 open. 0 when it has no breaker.
+# TYPE shadowgate_breaker_state gauge
+shadowgate_breaker_state{upstream="canary"} 2
+shadowgate_breaker_state{upstream="shadow"} 0
+# HELP shadowgate_canary_breaker_rejected_total Requests drawn for the canary but sent to the primary because the canary's breaker was open or half-open with its probes taken.
+# TYPE shadowgate_canary_breaker_rejected_total counter
+shadowgate_canary_breaker_rejected_total 2
+`
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(want),
+		"shadowgate_breaker_state", "shadowgate_canary_breaker_rejected_total"); err != nil {
+		t.Error(err)
+	}
+
+	// Read on every scrape, so a change shows without registering again.
+	state = resilience.HalfOpen
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(`
+# HELP shadowgate_breaker_state State of the upstream's circuit breaker: 0 closed, 1 half-open, 2 open. 0 when it has no breaker.
+# TYPE shadowgate_breaker_state gauge
+shadowgate_breaker_state{upstream="canary"} 1
+shadowgate_breaker_state{upstream="shadow"} 0
+`), "shadowgate_breaker_state"); err != nil {
 		t.Error(err)
 	}
 }

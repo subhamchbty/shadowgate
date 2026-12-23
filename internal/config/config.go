@@ -50,6 +50,8 @@ type Config struct {
 type CanaryConfig struct {
 	URL    URL `yaml:"url"`
 	Weight int `yaml:"weight"` // percentage of requests routed to the canary, 0 to 100
+	// Breaker, when set, sends the canary's share to the primary while the canary is failing or slow.
+	Breaker *BreakerConfig `yaml:"breaker"`
 }
 
 // ShadowConfig describes the upstream that receives a copy of live traffic.
@@ -71,6 +73,9 @@ type ShadowConfig struct {
 	MaxQueueWait time.Duration `yaml:"max_queue_wait"`
 	Methods      []string      `yaml:"methods"` // methods that may be mirrored; defaults to DefaultShadowMethods
 	Compare      CompareConfig `yaml:"compare"`
+	// Breaker, when set, stops mirroring while the shadow is failing or slow, so a struggling shadow is not kept
+	// under load.
+	Breaker *BreakerConfig `yaml:"breaker"`
 }
 
 // CompareConfig controls how shadow responses are compared with primary responses.
@@ -173,6 +178,9 @@ func (c *Config) Validate() error {
 		if c.Canary.Weight < 0 || c.Canary.Weight > 100 {
 			errs = append(errs, fmt.Errorf("canary weight must be between 0 and 100, got %d", c.Canary.Weight))
 		}
+		if c.Canary.Breaker != nil {
+			errs = append(errs, c.Canary.Breaker.validate("canary")...)
+		}
 	}
 
 	if c.Shadow != nil {
@@ -252,6 +260,10 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	}
 	if s.QueueSize <= 0 {
 		errs = append(errs, fmt.Errorf("shadow queue size must be greater than 0, got %d", s.QueueSize))
+	}
+
+	if s.Breaker != nil {
+		errs = append(errs, s.Breaker.validate("shadow")...)
 	}
 
 	for _, m := range s.Methods {

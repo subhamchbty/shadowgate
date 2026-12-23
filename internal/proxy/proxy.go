@@ -14,6 +14,7 @@ import (
 
 	"github.com/subhamchbty/shadowgate/internal/config"
 	"github.com/subhamchbty/shadowgate/internal/metrics"
+	"github.com/subhamchbty/shadowgate/internal/resilience"
 	"github.com/subhamchbty/shadowgate/internal/shadow"
 )
 
@@ -43,8 +44,11 @@ func New(cfg *config.Config, log *slog.Logger, reg prometheus.Registerer) (*Gate
 	}
 	g := newGateway(cfg, rand.IntN, onResult, m)
 	g.log = log
+	// The canary's state is registered even without a canary, since a reload can add one.
+	metrics.RegisterBreakerState(reg, canaryName, g.router.breakerState)
 	if g.shadow != nil {
 		metrics.RegisterShadow(reg, g.shadow)
+		metrics.RegisterBreakerState(reg, "shadow", g.shadow.BreakerState)
 	}
 	return g, nil
 }
@@ -64,19 +68,21 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 	}
 
 	g := &Gateway{
-		router:  newRouter(cfg, intN),
 		started: cfg,
 		metrics: m,
 		log:     slog.Default(),
 		proxy: &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
-				pr.SetURL(upstreamFrom(pr.In.Context()).url)
+				a := attemptFrom(pr.In.Context())
+				a.sent = time.Now()
+				pr.SetURL(a.up.url)
 				pr.SetXForwarded()
 				if p := pendingFrom(pr.In.Context()); p != nil {
 					p.MarkSent()
 				}
 			},
 			ModifyResponse: func(resp *http.Response) error {
+				attemptFrom(resp.Request.Context()).answered(resp.StatusCode)
 				if p := pendingFrom(resp.Request.Context()); p != nil {
 					p.CaptureResponse(resp)
 				}
@@ -86,12 +92,29 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 		},
 	}
 	g.proxy.ErrorHandler = g.proxyError
+	g.router = newRouter(cfg, intN, g.breakerChanged(canaryName))
 
 	if cfg.Shadow != nil {
-		g.shadow = shadow.New(cfg.Shadow, cfg.Timeouts, onResult)
+		g.shadow = shadow.New(cfg.Shadow, cfg.Timeouts, onResult, g.breakerChanged("shadow"))
 	}
 
 	return g
+}
+
+// breakerChanged returns the callback that logs state changes of the named upstream's breaker. Opening is a
+// warning, since traffic is being turned away from that upstream; closing again is routine.
+func (g *Gateway) breakerChanged(upstream string) func(from, to resilience.State) {
+	return func(from, to resilience.State) {
+		level := slog.LevelWarn
+		if to == resilience.Closed {
+			level = slog.LevelInfo
+		}
+		g.log.LogAttrs(context.Background(), level, "breaker state changed",
+			slog.String("upstream", upstream),
+			slog.String("from", from.String()),
+			slog.String("to", to.String()),
+		)
+	}
 }
 
 // proxyError answers 502 when the upstream gave no usable response, as the reverse proxy's default handler does,
@@ -99,12 +122,14 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 // r is the outgoing request, so its URL is the upstream's. Query values are always left out: this runs with or
 // without a shadow, so the shadow's log_values setting does not apply, and they can hold tokens.
 func (g *Gateway) proxyError(w http.ResponseWriter, r *http.Request, err error) {
+	a := attemptFrom(r.Context())
+	a.failedWith(r.Context())
 	if p := pendingFrom(r.Context()); p != nil {
 		p.CaptureError(err)
 	}
 	g.log.LogAttrs(r.Context(), slog.LevelError, "proxy error",
 		slog.String("request_id", r.Header.Get(RequestIDHeader)),
-		slog.String("upstream", upstreamFrom(r.Context()).name),
+		slog.String("upstream", a.up.name),
 		slog.String("method", r.Method),
 		slog.String("url", withoutQueryValues(r.URL.String())),
 		slog.String("error", err.Error()),
@@ -115,11 +140,44 @@ func (g *Gateway) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 type ctxKey int
 
 const (
-	upstreamKey ctxKey = iota // the upstream chosen for the request
-	pendingKey                // the request's *shadow.Pending, when it is mirrored
+	attemptKey ctxKey = iota // the request's *attempt
+	pendingKey               // the request's *shadow.Pending, when it is mirrored
 )
 
-func upstreamFrom(ctx context.Context) upstream { return ctx.Value(upstreamKey).(upstream) }
+// attempt is one request's trip to its upstream, filled in by the reverse proxy's hooks, which all run on the
+// goroutine serving the request.
+type attempt struct {
+	up         upstream
+	sent       time.Time
+	latency    time.Duration // until the response headers, or until the error
+	failed     bool          // no response, or a 5xx
+	clientGone bool          // the client went away before the upstream answered, which says nothing about the upstream
+}
+
+func (a *attempt) answered(status int) {
+	a.latency = time.Since(a.sent)
+	a.failed = status >= http.StatusInternalServerError
+}
+
+// failedWith records that the upstream gave no response. ctx is the request's: if it is done, the client went away
+// (or the server is shutting down) and the error came from that, not from the upstream.
+func (a *attempt) failedWith(ctx context.Context) {
+	a.latency = time.Since(a.sent)
+	a.failed = true
+	a.clientGone = ctx.Err() != nil
+}
+
+// finish reports the outcome to the canary's breaker; it does nothing for the primary. A request whose client went
+// away gives its ticket back without an outcome, so a burst of impatient clients cannot open the breaker.
+func (a *attempt) finish() {
+	if a.clientGone {
+		a.up.ticket.Release()
+		return
+	}
+	a.up.ticket.Done(a.failed, a.latency)
+}
+
+func attemptFrom(ctx context.Context) *attempt { return ctx.Value(attemptKey).(*attempt) }
 
 func pendingFrom(ctx context.Context) *shadow.Pending {
 	p, _ := ctx.Value(pendingKey).(*shadow.Pending)
@@ -138,7 +196,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Choose the upstream first, so that whether to mirror can depend on it and the proxy uses the same choice.
 	up := g.router.pick()
-	ctx := context.WithValue(r.Context(), upstreamKey, up)
+	if up.rerouted {
+		g.metrics.ObserveCanaryRejected()
+	}
+	a := &attempt{up: up}
+	ctx := context.WithValue(r.Context(), attemptKey, a)
 
 	// Only requests that go to the primary are mirrored: the shadow is compared with the primary, and comparing it
 	// with the canary would mix up two changes. Prepare runs before proxying because the shadow needs its copy of
@@ -152,7 +214,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer pending.Cancel() // releases the reservation if the proxy panics; does nothing after Submit
 	}
 
+	// If the proxy aborts (see below), the outcome is unknown, so the canary breaker's ticket is given back unused.
+	finished := false
+	defer func() {
+		if !finished {
+			up.ticket.Release()
+		}
+	}()
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
+	finished = true
+	a.finish()
 	// Known gap: when the reverse proxy aborts (it panics with http.ErrAbortHandler if the client goes away or the
 	// upstream fails partway through a body), this line is skipped, so such requests are missing from
 	// requests_total and the duration histogram. That is why the totals can come out below the number of

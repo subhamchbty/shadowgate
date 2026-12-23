@@ -4,6 +4,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/subhamchbty/shadowgate/internal/resilience"
 )
 
 // Pending is a mirrored request between Prepare and Submit: its shadow copy is ready and the primary's response is
@@ -16,6 +18,7 @@ type Pending struct {
 	requestID string
 	method    string
 	target    string
+	breaker   *resilience.Breaker
 
 	sent         time.Time
 	primary      Response
@@ -63,7 +66,7 @@ func (p *Pending) Submit() {
 	if p.primary.Err == nil && !p.bodyComplete {
 		p.primary.Truncated = true
 	}
-	t := &task{req: p.req, requestID: p.requestID, method: p.method, target: p.target, primary: p.primary}
+	t := &task{req: p.req, requestID: p.requestID, method: p.method, target: p.target, primary: p.primary, breaker: p.breaker}
 	p.res.submit(t, p.reqSize+int64(len(p.primary.Body)))
 }
 

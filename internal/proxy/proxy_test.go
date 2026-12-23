@@ -89,7 +89,7 @@ func TestResolveWeightedUpstream(t *testing.T) {
 					t.Errorf("intN called with %d, want 100", n)
 				}
 				return tc.roll
-			})
+			}, nil)
 
 			got := r.pick()
 			if got.url != tc.want {
@@ -223,7 +223,7 @@ func TestRouterSetReplacesRoutes(t *testing.T) {
 	canaryURL := mustParseURL(t, "http://localhost:9002")
 	otherURL := mustParseURL(t, "http://localhost:9004")
 
-	r := newRouter(&config.Config{Primary: config.URL{URL: primaryURL}}, func(int) int { return 0 })
+	r := newRouter(&config.Config{Primary: config.URL{URL: primaryURL}}, func(int) int { return 0 }, nil)
 	if got := r.pick(); got.name != primaryName {
 		t.Fatalf("before set: pick() = %q, want %q", got.name, primaryName)
 	}
