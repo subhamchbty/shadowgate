@@ -205,3 +205,34 @@ func TestBreakerConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestBreakerFastPathsTakeNoLock(t *testing.T) {
+	b, clock, _ := newTestBreaker()
+
+	// With the mutex held elsewhere, the closed and still-open answers must come back without waiting for it.
+	check := func(name string, wantAllowed bool, wantState State) {
+		t.Helper()
+		b.mu.Lock()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if _, ok := b.Allow(); ok != wantAllowed {
+				t.Errorf("%s: Allow() = %v, want %v", name, ok, wantAllowed)
+			}
+			if s := b.State(); s != wantState {
+				t.Errorf("%s: State() = %v, want %v", name, s, wantState)
+			}
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: Allow or State waited for the mutex", name)
+		}
+		b.mu.Unlock()
+	}
+
+	check("closed", true, Closed)
+	trip(t, b)
+	clock.advance(testConfig().OpenFor / 2)
+	check("open", false, Open)
+}

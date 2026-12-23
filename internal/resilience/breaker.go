@@ -3,6 +3,7 @@ package resilience
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/subhamchbty/shadowgate/internal/config"
@@ -39,19 +40,29 @@ func (s State) String() string {
 // them succeed it closes with an empty window; the first one that fails or is too slow opens it again.
 //
 // A nil *Breaker lets everything through, so callers need no checks when no breaker is configured.
+//
+// Allow and State are called on the request path, so their common cases take no lock: the state and its
+// generation live in one atomic word, and the time the breaker opened in another. A closed breaker admits, and an
+// open one refuses until OpenFor has passed, from those alone. The mutex is taken only to change state, to record
+// an outcome (Done), and while half-open, where probes have to be counted.
 type Breaker struct {
 	cfg      config.BreakerConfig
 	now      func() time.Time
 	onChange func(from, to State)
 
-	mu        sync.Mutex
-	state     State
-	gen       uint64 // incremented on every state change, so outcomes of requests let in before it are ignored
+	// status packs the generation and the state as gen<<2 | state, so that one load gives a consistent pair. The
+	// generation is incremented on every state change, so outcomes of requests let in before it are ignored.
+	// Written only with mu held.
+	status   atomic.Uint64
+	openedAt atomic.Int64 // UnixNano of the last move to open; written with mu held, before status
+
+	mu        sync.Mutex // guards the fields below and every change of status
 	window    *window
-	openedAt  time.Time
 	inFlight  int // probes let in and not yet done, while half-open
 	successes int // probes that succeeded, while half-open
 }
+
+func unpack(status uint64) (State, uint64) { return State(status & 3), status >> 2 }
 
 // New creates a closed breaker. now is the clock (time.Now outside tests). onChange, if not nil, is called after
 // every state change, outside the breaker's lock; it runs on the goroutine of the request that caused the change.
@@ -68,30 +79,45 @@ type Ticket struct {
 	probe bool
 }
 
+// openForPassed reports whether OpenFor has passed since the breaker last opened.
+func (b *Breaker) openForPassed() bool {
+	return b.now().Sub(time.Unix(0, b.openedAt.Load())) >= b.cfg.OpenFor
+}
+
 // Allow reports whether a request may go to the upstream, and returns its ticket if so.
 func (b *Breaker) Allow() (Ticket, bool) {
 	if b == nil {
 		return Ticket{}, true
 	}
-	b.mu.Lock()
-	var changed func()
-	defer func() {
-		b.mu.Unlock()
-		if changed != nil {
-			changed()
-		}
-	}()
+	switch state, gen := unpack(b.status.Load()); {
+	case state == Closed:
+		return Ticket{b: b, gen: gen}, true
+	case state == Open && !b.openForPassed():
+		return Ticket{}, false
+	}
 
-	changed = b.advance()
-	switch b.state {
+	b.mu.Lock()
+	changed := b.advance()
+	t, ok := b.admitLocked()
+	b.mu.Unlock()
+	if changed != nil {
+		changed()
+	}
+	return t, ok
+}
+
+// admitLocked admits a request in the current state, taking a probe slot when half-open. Called with mu held.
+func (b *Breaker) admitLocked() (Ticket, bool) {
+	state, gen := unpack(b.status.Load())
+	switch state {
 	case Closed:
-		return Ticket{b: b, gen: b.gen}, true
+		return Ticket{b: b, gen: gen}, true
 	case HalfOpen:
 		// Let in only as many probes as are still needed, so a burst of traffic is not sent to an upstream that
 		// has not shown it has recovered.
 		if b.inFlight+b.successes < b.cfg.HalfOpenProbes {
 			b.inFlight++
-			return Ticket{b: b, gen: b.gen, probe: true}, true
+			return Ticket{b: b, gen: gen, probe: true}, true
 		}
 	}
 	return Ticket{}, false
@@ -103,14 +129,18 @@ func (b *Breaker) State() State {
 	if b == nil {
 		return Closed
 	}
+	state, _ := unpack(b.status.Load())
+	if state != Open || !b.openForPassed() {
+		return state
+	}
 	b.mu.Lock()
 	changed := b.advance()
-	s := b.state
+	state, _ = unpack(b.status.Load())
 	b.mu.Unlock()
 	if changed != nil {
 		changed()
 	}
-	return s
+	return state
 }
 
 // Done records the outcome of the request: whether it failed, and how long the upstream took to answer.
@@ -128,10 +158,11 @@ func (t Ticket) Done(failed bool, latency time.Duration) {
 		}
 	}()
 
-	if t.gen != b.gen {
+	state, gen := unpack(b.status.Load())
+	if t.gen != gen {
 		return // let in before the last state change: says nothing about the current state
 	}
-	switch b.state {
+	switch state {
 	case Closed:
 		b.window.record(b.now(), b.outcome(failed, latency))
 		if b.tripped() {
@@ -160,7 +191,7 @@ func (t Ticket) Release() {
 		return
 	}
 	b.mu.Lock()
-	if t.gen == b.gen && b.state == HalfOpen {
+	if state, gen := unpack(b.status.Load()); t.gen == gen && state == HalfOpen {
 		b.inFlight--
 	}
 	b.mu.Unlock()
@@ -168,7 +199,7 @@ func (t Ticket) Release() {
 
 // advance moves an open breaker to half-open once OpenFor has passed. Called with mu held.
 func (b *Breaker) advance() (changed func()) {
-	if b.state == Open && b.now().Sub(b.openedAt) >= b.cfg.OpenFor {
+	if state, _ := unpack(b.status.Load()); state == Open && b.openForPassed() {
 		return b.set(HalfOpen)
 	}
 	return nil
@@ -176,16 +207,16 @@ func (b *Breaker) advance() (changed func()) {
 
 // set changes the state and returns the notification to run once mu is released. Called with mu held.
 func (b *Breaker) set(to State) (changed func()) {
-	from := b.state
-	b.state = to
-	b.gen++
+	from, gen := unpack(b.status.Load())
 	b.inFlight, b.successes = 0, 0
 	switch to {
 	case Open:
-		b.openedAt = b.now()
+		// Stored before the state, so that a lock-free reader that sees Open also sees when it opened.
+		b.openedAt.Store(b.now().UnixNano())
 	case Closed:
 		b.window.reset() // start clean: the outcomes that opened the breaker are history
 	}
+	b.status.Store((gen+1)<<2 | uint64(to))
 	if b.onChange == nil {
 		return nil
 	}
