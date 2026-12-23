@@ -1,0 +1,40 @@
+# Config for docker-compose.yml: the upstreams are reached by their service names.
+# Edit this file and run `docker compose kill -s HUP gateway` to reload it.
+listen: ":8080"
+metrics_listen: ":9090"
+primary: "http://primary:9001"
+canary:
+  url: "http://canary:9002"
+  weight: 20
+  breaker:
+    window: 10s
+    min_requests: 20
+    error_percent: 50
+    p95_latency: 500ms
+    open_for: 15s
+    half_open_probes: 5
+shadow:
+  url: "http://shadow:9003"
+  sample_percent: 100
+  timeout: 2s
+  max_body_bytes: 1048576
+  workers: 8
+  queue_size: 200
+  max_queued_bytes: 67108864
+  max_queue_wait: 500ms
+  compare:
+    max_body_bytes: 1048576
+    ignore_fields: ["version", "latency_ms", "error_rate"]
+  breaker:
+    window: 30s
+    min_requests: 20
+    error_percent: 50
+    p95_latency: 1500ms
+    open_for: 30s
+    half_open_probes: 3
+timeouts:
+  dial: 2s
+  tls_handshake: 2s
+  response_header: 10s
+  write: 30s
+  shutdown: 25s
