@@ -236,3 +236,37 @@ func TestBreakerFastPathsTakeNoLock(t *testing.T) {
 	clock.advance(testConfig().OpenFor / 2)
 	check("open", false, Open)
 }
+
+func TestBreakerAdmitsTakesNoProbe(t *testing.T) {
+	b, clock, _ := newTestBreaker()
+	if !b.Admits() {
+		t.Fatal("closed breaker does not admit")
+	}
+	trip(t, b)
+	if b.Admits() {
+		t.Fatal("open breaker admits before OpenFor has passed")
+	}
+	clock.advance(testConfig().OpenFor)
+
+	// Asking does not use up the probes.
+	for range 10 {
+		if !b.Admits() {
+			t.Fatal("half-open breaker with free probes does not admit")
+		}
+	}
+	var tickets []Ticket
+	for range testConfig().HalfOpenProbes {
+		tk, ok := b.Allow()
+		if !ok {
+			t.Fatal("Admits used up a probe slot")
+		}
+		tickets = append(tickets, tk)
+	}
+	if b.Admits() {
+		t.Error("half-open breaker admits with all its probes taken")
+	}
+	tickets[0].Release()
+	if !b.Admits() {
+		t.Error("half-open breaker does not admit after a probe was released")
+	}
+}

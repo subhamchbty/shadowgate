@@ -141,9 +141,10 @@ func (s *Shadower) Prepare(r *http.Request, requestID string) *Pending {
 	if rt.sampleRate <= 0 || s.randFloat() >= rt.sampleRate {
 		return nil
 	}
-	// An open breaker stops mirroring here, before any work. Half-open, requests are prepared as usual and the
-	// breaker picks its probes when they are sent (see send).
-	if rt.breaker.State() == resilience.Open {
+	// An open breaker stops mirroring here, before any work, and so does a half-open one whose probes are all
+	// taken. The probes themselves are taken when requests are sent (see send), so while some are still free a
+	// few more requests than needed may be prepared; send skips the extra ones.
+	if !rt.breaker.Admits() {
 		s.breakerSkipped.Add(1)
 		return nil
 	}

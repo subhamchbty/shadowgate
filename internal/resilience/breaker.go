@@ -106,6 +106,31 @@ func (b *Breaker) Allow() (Ticket, bool) {
 	return t, ok
 }
 
+// Admits reports whether Allow would let a request in now, without taking a probe slot. It is for work done ahead
+// of Allow (buffering a shadow request that is sent later), so that the work is skipped once the probes are taken.
+// The answer can be stale by the time Allow is called; Allow still decides.
+func (b *Breaker) Admits() bool {
+	if b == nil {
+		return true
+	}
+	switch state, _ := unpack(b.status.Load()); {
+	case state == Closed:
+		return true
+	case state == Open && !b.openForPassed():
+		return false
+	}
+
+	b.mu.Lock()
+	changed := b.advance()
+	state, _ := unpack(b.status.Load())
+	admits := state == Closed || (state == HalfOpen && b.inFlight+b.successes < b.cfg.HalfOpenProbes)
+	b.mu.Unlock()
+	if changed != nil {
+		changed()
+	}
+	return admits
+}
+
 // admitLocked admits a request in the current state, taking a probe slot when half-open. Called with mu held.
 func (b *Breaker) admitLocked() (Ticket, bool) {
 	state, gen := unpack(b.status.Load())

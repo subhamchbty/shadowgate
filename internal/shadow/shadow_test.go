@@ -490,3 +490,42 @@ func TestUpdateKeepsOrReplacesShadowBreaker(t *testing.T) {
 		t.Error("breaker kept although the shadow URL changed")
 	}
 }
+
+func TestHalfOpenShadowBreakerStopsPreparingOnceProbesAreTaken(t *testing.T) {
+	srv, _ := newShadowServer(t)
+	cfg := shadowConfig(t, srv.URL)
+	cfg.Breaker = &config.BreakerConfig{Window: time.Minute, MinRequests: 1, ErrorPercent: 50, OpenFor: time.Millisecond, HalfOpenProbes: 1}
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
+	defer s.Close()
+
+	b := s.route.Load().breaker
+	tk, _ := b.Allow()
+	tk.Done(true, 0) // opens, and turns half-open after OpenFor
+	deadline := time.Now().Add(5 * time.Second)
+	for b.State() != resilience.HalfOpen && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if st := b.State(); st != resilience.HalfOpen {
+		t.Fatalf("state = %v, want half_open", st)
+	}
+
+	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), "")
+	if p == nil {
+		t.Fatal("Prepare refused a request while a probe was free")
+	}
+	defer p.Cancel()
+	probe, ok := b.Allow() // what send does: takes the only probe
+	if !ok {
+		t.Fatal("no probe available")
+	}
+	defer probe.Release()
+
+	skipped := s.BreakerSkipped()
+	if p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), ""); p != nil {
+		p.Cancel()
+		t.Error("Prepare buffered a request although the half-open breaker had no probes left")
+	}
+	if s.BreakerSkipped() != skipped+1 {
+		t.Error("the refused request was not counted as skipped by the breaker")
+	}
+}
