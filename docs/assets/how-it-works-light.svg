@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 500" width="840" height="500" role="img" aria-label="weir request flow: the client's request goes through weir to the primary or the canary and the response comes back unchanged; later, weir sends the same request to the shadow and diffs the two responses">
+<style>text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;fill:#17324D}.muted{fill:#5B6F82} .sh{fill:#8A6100}.draw,.fade{transform-box:fill-box}@media (prefers-reduced-motion:reduce){.draw,.fade{animation:none!important}}@keyframes f0{0%,6.98%{opacity:0}10.47%,100%{opacity:1}}.f0{animation:f0 8.6s linear both}@keyframes h0{0%,11.63%{opacity:0}15.12%,100%{opacity:1}}.h0{animation:h0 8.6s linear both}@keyframes d0{0%,6.98%{transform:scaleX(0);opacity:1}12.79%,100%{transform:scaleX(1)}}.d0{animation:d0 8.6s ease-out both}@keyframes f1{0%,20.35%{opacity:0}23.84%,100%{opacity:1}}.f1{animation:f1 8.6s linear both}@keyframes h1{0%,25.00%{opacity:0}28.49%,100%{opacity:1}}.h1{animation:h1 8.6s linear both}@keyframes d1{0%,20.35%{transform:scaleX(0);opacity:1}26.16%,100%{transform:scaleX(1)}}.d1{animation:d1 8.6s ease-out both}@keyframes f2{0%,33.72%{opacity:0}37.21%,100%{opacity:1}}.f2{animation:f2 8.6s linear both}@keyframes h2{0%,38.37%{opacity:0}41.86%,100%{opacity:1}}.h2{animation:h2 8.6s linear both}@keyframes d2{0%,33.72%{transform:scaleX(0);opacity:1}39.53%,100%{transform:scaleX(1)}}.d2{animation:d2 8.6s ease-out both}@keyframes f3{0%,47.09%{opacity:0}50.58%,100%{opacity:1}}.f3{animation:f3 8.6s linear both}@keyframes h3{0%,51.74%{opacity:0}55.23%,100%{opacity:1}}.h3{animation:h3 8.6s linear both}@keyframes d3{0%,47.09%{transform:scaleX(0);opacity:1}52.91%,100%{transform:scaleX(1)}}.d3{animation:d3 8.6s ease-out both}@keyframes f4{0%,64.53%{opacity:0}68.02%,100%{opacity:1}}.f4{animation:f4 8.6s linear both}@keyframes h4{0%,69.19%{opacity:0}72.67%,100%{opacity:1}}.h4{animation:h4 8.6s linear both}@keyframes d4{0%,64.53%{transform:scaleX(0);opacity:1}70.35%,100%{transform:scaleX(1)}}.d4{animation:d4 8.6s ease-out both}@keyframes f5{0%,77.91%{opacity:0}81.40%,100%{opacity:1}}.f5{animation:f5 8.6s linear both}@keyframes h5{0%,82.56%{opacity:0}86.05%,100%{opacity:1}}.h5{animation:h5 8.6s linear both}@keyframes d5{0%,77.91%{transform:scaleX(0);opacity:1}83.72%,100%{transform:scaleX(1)}}.d5{animation:d5 8.6s ease-out both}@keyframes f6{0%,91.28%{opacity:0}94.77%,100%{opacity:1}}.f6{animation:f6 8.6s linear both}@keyframes h6{0%,95.93%{opacity:0}99.42%,100%{opacity:1}}.h6{animation:h6 8.6s linear both}@keyframes fn{0%,55.12%{opacity:0}58.60%,100%{opacity:1}}.fn{animation:fn 8.6s linear both}</style>
+<rect x="48" y="20" width="124" height="34" rx="5" fill="none" stroke="#5B6F82" stroke-opacity=".6"/>
+<text x="110" y="42" text-anchor="middle">Client</text>
+<line x1="110" y1="54" x2="110" y2="480" stroke="#5B6F82" stroke-opacity=".45" stroke-dasharray="2 4"/>
+<rect x="268" y="20" width="124" height="34" rx="5" fill="none" stroke="#5B6F82" stroke-opacity=".6"/>
+<text x="330" y="42" text-anchor="middle">weir</text>
+<line x1="330" y1="54" x2="330" y2="480" stroke="#5B6F82" stroke-opacity=".45" stroke-dasharray="2 4"/>
+<rect x="518" y="20" width="124" height="34" rx="5" fill="none" stroke="#5B6F82" stroke-opacity=".6"/>
+<text x="580" y="42" text-anchor="middle">Primary</text>
+<line x1="580" y1="54" x2="580" y2="480" stroke="#5B6F82" stroke-opacity=".45" stroke-dasharray="2 4"/>
+<rect x="698" y="20" width="124" height="34" rx="5" fill="none" stroke="#5B6F82" stroke-opacity=".6"/>
+<text x="760" y="42" text-anchor="middle">Shadow</text>
+<line x1="760" y1="54" x2="760" y2="480" stroke="#5B6F82" stroke-opacity=".45" stroke-dasharray="2 4"/>
+<g class="fade f0"><circle cx="36" cy="120" r="10" fill="none" stroke="#D49B00"/><text x="36" y="124.5" text-anchor="middle" style="font-size:11px;fill:#8A6100">1</text></g>
+<line class="draw d0" style="transform-origin:left center" x1="114" y1="120" x2="318" y2="120" stroke="#1C7ED6" stroke-width="1.5"/>
+<path class="fade h0" d="M326 120l-9 -4.5v9z" fill="#1C7ED6"/>
+<text class="fade f0" x="220.0" y="111" text-anchor="middle">GET /api</text>
+<g class="fade f1"><circle cx="36" cy="166" r="10" fill="none" stroke="#D49B00"/><text x="36" y="170.5" text-anchor="middle" style="font-size:11px;fill:#8A6100">2</text></g>
+<line class="draw d1" style="transform-origin:left center" x1="334" y1="166" x2="568" y2="166" stroke="#1C7ED6" stroke-width="1.5"/>
+<path class="fade h1" d="M576 166l-9 -4.5v9z" fill="#1C7ED6"/>
+<g class="fade h1"><rect x="353" y="158" width="18" height="16" rx="3" fill="#ffffff" stroke="#1C7ED6" stroke-width="1.5"/><path d="M357 169L367 162" stroke="#1C7ED6" stroke-width="1.5" stroke-linecap="round"/><text class="muted" x="362" y="185" text-anchor="middle" style="font-size:10.5px">canary breaker</text></g>
+<text class="fade f1" x="475.0" y="157" text-anchor="middle">forward, or to the canary</text>
+<g class="fade f2"><circle cx="36" cy="212" r="10" fill="none" stroke="#D49B00"/><text x="36" y="216.5" text-anchor="middle" style="font-size:11px;fill:#8A6100">3</text></g>
+<line class="draw d2" style="transform-origin:right center" x1="576" y1="212" x2="342" y2="212" stroke="#1C7ED6" stroke-width="1.5" stroke-dasharray="6 4"/>
+<path class="fade h2" d="M334 212l9 -4.5v9z" fill="#1C7ED6"/>
+<text class="fade f2" x="455.0" y="203" text-anchor="middle">response</text>
+<g class="fade f3"><circle cx="36" cy="258" r="10" fill="none" stroke="#D49B00"/><text x="36" y="262.5" text-anchor="middle" style="font-size:11px;fill:#8A6100">4</text></g>
+<line class="draw d3" style="transform-origin:right center" x1="326" y1="258" x2="122" y2="258" stroke="#1C7ED6" stroke-width="1.5" stroke-dasharray="6 4"/>
+<path class="fade h3" d="M114 258l9 -4.5v9z" fill="#1C7ED6"/>
+<text class="fade f3" x="220.0" y="249" text-anchor="middle">response, unchanged</text>
+<g class="fade f4"><circle cx="36" cy="344" r="10" fill="none" stroke="#D49B00"/><text x="36" y="348.5" text-anchor="middle" style="font-size:11px;fill:#8A6100">5</text></g>
+<line class="draw d4" style="transform-origin:left center" x1="334" y1="344" x2="748" y2="344" stroke="#D49B00" stroke-width="1.5"/>
+<path class="fade h4" d="M756 344l-9 -4.5v9z" fill="#D49B00"/>
+<g class="fade h4"><rect x="353" y="336" width="18" height="16" rx="3" fill="#ffffff" stroke="#D49B00" stroke-width="1.5"/><path d="M357 347L367 340" stroke="#D49B00" stroke-width="1.5" stroke-linecap="round"/><text class="muted" x="362" y="363" text-anchor="middle" style="font-size:10.5px">shadow breaker</text></g>
+<text class="fade f4 sh" x="565.0" y="335" text-anchor="middle">same request</text>
+<g class="fade f5"><circle cx="36" cy="390" r="10" fill="none" stroke="#D49B00"/><text x="36" y="394.5" text-anchor="middle" style="font-size:11px;fill:#8A6100">6</text></g>
+<line class="draw d5" style="transform-origin:right center" x1="756" y1="390" x2="342" y2="390" stroke="#D49B00" stroke-width="1.5" stroke-dasharray="6 4"/>
+<path class="fade h5" d="M334 390l9 -4.5v9z" fill="#D49B00"/>
+<text class="fade f5 sh" x="545.0" y="381" text-anchor="middle">response</text>
+<g class="fade f6"><circle cx="36" cy="436" r="10" fill="none" stroke="#D49B00"/><text x="36" y="440.5" text-anchor="middle" style="font-size:11px;fill:#8A6100">7</text></g>
+<path class="fade f6" d="M326 428H286V444H320" fill="none" stroke="#D49B00" stroke-width="1.5"/>
+<path class="fade h6" d="M326 444l-8 -4.5v9z" fill="#D49B00"/>
+<text class="fade f6 sh" x="276" y="441" text-anchor="end">diff the responses</text>
+<g class="fade fn" stroke="#5B6F82" stroke-opacity=".7" stroke-dasharray="1 4"><line x1="26" y1="300" x2="315.0" y2="300"/><line x1="555.0" y1="300" x2="820" y2="300"/></g>
+<text class="fade fn muted" x="435.0" y="304" text-anchor="middle" style="font-size:12px">later, from the shadow queue</text>
+</svg>
