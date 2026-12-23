@@ -1,9 +1,11 @@
+// Package config loads and validates shadowgate's YAML configuration, and says which changes a reload can apply.
 package config
 
 import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -14,8 +16,10 @@ import (
 	"github.com/subhamchbty/shadowgate/internal/diff"
 )
 
+// URL is an absolute http or https URL in the config file.
 type URL struct{ *url.URL }
 
+// UnmarshalYAML parses a URL and rejects anything but an absolute http or https URL.
 func (u *URL) UnmarshalYAML(value *yaml.Node) error {
 	var s string
 	if err := value.Decode(&s); err != nil {
@@ -38,6 +42,7 @@ func (u *URL) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
+// Config is the whole configuration file.
 type Config struct {
 	Listen        string        `yaml:"listen"`
 	MetricsListen string        `yaml:"metrics_listen"` // address for /metrics; left out, no metrics are served
@@ -47,6 +52,7 @@ type Config struct {
 	Timeouts      Timeouts      `yaml:"timeouts"`
 }
 
+// CanaryConfig describes the upstream that receives a share of live traffic.
 type CanaryConfig struct {
 	URL    URL `yaml:"url"`
 	Weight int `yaml:"weight"` // percentage of requests routed to the canary, 0 to 100
@@ -151,22 +157,44 @@ func (s *ShadowConfig) AllowedMethods() []string {
 	return s.Methods
 }
 
+// Timeouts bounds the gateway's work with upstreams and clients, and its shutdown.
 type Timeouts struct {
 	Dial           time.Duration `yaml:"dial"`
 	TLSHandshake   time.Duration `yaml:"tls_handshake"`
 	ResponseHeader time.Duration `yaml:"response_header"`
 	Write          time.Duration `yaml:"write"`
+	// Shutdown is how long a graceful shutdown may take in all: the drain delay, finishing requests in flight,
+	// then draining the shadow queue. Left out, it is DefaultShutdownTimeout.
+	Shutdown time.Duration `yaml:"shutdown"`
+	// DrainDelay is how long, once shutdown starts, the gateway keeps serving normally while /readyz reports 503,
+	// before it closes its listener. Load balancers and orchestrators take a few seconds to stop sending new
+	// connections after a process is told to stop; without the delay those connections are refused. It counts
+	// toward Shutdown. Left out, it is 0 and the listener closes at once.
+	DrainDelay time.Duration `yaml:"drain_delay"`
 }
 
+// DefaultShutdownTimeout is the shutdown limit when none is configured. It is under the 30s grace period
+// orchestrators commonly give before killing a process, minus a margin.
+const DefaultShutdownTimeout = 25 * time.Second
+
+// ShutdownTimeout returns the configured shutdown limit, or DefaultShutdownTimeout.
+func (t Timeouts) ShutdownTimeout() time.Duration {
+	if t.Shutdown == 0 {
+		return DefaultShutdownTimeout
+	}
+	return t.Shutdown
+}
+
+// Validate checks every setting and returns all problems found, joined into one error.
 func (c *Config) Validate() error {
 	var errs []error
 
 	if c.Listen == "" {
 		errs = append(errs, errors.New("listen address is required"))
 	}
-	// Same text only: ":8080" and "0.0.0.0:8080" are the same port but are not caught here; the second listener
-	// then fails to start, which is loud enough.
-	if c.MetricsListen != "" && c.MetricsListen == c.Listen {
+	// Compares the addresses as written, so ":8080" and "0.0.0.0:8080" are not caught; the second listener then
+	// fails to start. Port 0 is allowed twice, since each listener gets its own free port.
+	if _, port, _ := net.SplitHostPort(c.Listen); c.MetricsListen != "" && c.MetricsListen == c.Listen && port != "0" {
 		errs = append(errs, errors.New("metrics listen address must differ from the listen address, so that /metrics is never proxied"))
 	}
 
@@ -203,7 +231,16 @@ func (c *Config) Validate() error {
 	if c.Timeouts.Write <= 0 {
 		errs = append(errs, errors.New("write timeout must be greater than 0"))
 	}
-	// If both deadlines fire at the same instant, it's a race whether the client gets a 502 or an empty reply
+	if c.Timeouts.Shutdown < 0 {
+		errs = append(errs, errors.New("shutdown timeout must not be negative"))
+	}
+	if c.Timeouts.DrainDelay < 0 {
+		errs = append(errs, errors.New("drain delay must not be negative"))
+	} else if c.Timeouts.DrainDelay > 0 && c.Timeouts.DrainDelay >= c.Timeouts.ShutdownTimeout() {
+		errs = append(errs, fmt.Errorf("drain delay %s must be shorter than the shutdown timeout %s, which includes it", c.Timeouts.DrainDelay, c.Timeouts.ShutdownTimeout()))
+	}
+	// If the write deadline could fire before the upstream deadlines, a slow upstream would leave the client with an
+	// empty reply instead of a 502.
 	budget := c.Timeouts.Dial + c.Timeouts.TLSHandshake + c.Timeouts.ResponseHeader
 	if budget >= c.Timeouts.Write {
 		errs = append(errs, fmt.Errorf("write timeout %s must be greater than the sum of dial + TLS handshake + response header timeouts (%s)", c.Timeouts.Write, budget))
@@ -214,6 +251,23 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+// Warnings lists settings that are valid but have a cost worth knowing about.
+func (c *Config) Warnings() []string {
+	var w []string
+	// Requests in flight get what is left of the shutdown timeout after the drain delay. A request allowed to run
+	// up to the write timeout may not fit, and is cut off when the deadline hits. That can be the right trade-off
+	// (an orchestrator's grace period caps the shutdown anyway), so it is not an error.
+	if left := c.Timeouts.ShutdownTimeout() - c.Timeouts.DrainDelay; left < c.Timeouts.Write {
+		w = append(w, fmt.Sprintf("shutdown timeout leaves %s for requests in flight after the drain delay, less than the write timeout %s: a slow request can be cut off during shutdown", left, c.Timeouts.Write))
+	}
+	// /readyz lives on the metrics listener. Without it nothing reports the drain, and the delay only helps where
+	// the balancer stops routing on its own when the process is told to stop (a Kubernetes endpoint, for one).
+	if c.Timeouts.DrainDelay > 0 && c.MetricsListen == "" {
+		w = append(w, fmt.Sprintf("drain delay %s is set but metrics_listen is not, so there is no /readyz to report draining", c.Timeouts.DrainDelay))
+	}
+	return w
 }
 
 func (s *ShadowConfig) validate(c *Config) []error {
@@ -285,6 +339,7 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	return errs
 }
 
+// Load reads the config file at path, rejecting unknown keys, and validates it.
 func Load(path string) (*Config, error) {
 	var cfg Config
 

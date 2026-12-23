@@ -1,3 +1,5 @@
+// Package proxy is the shadowgate gateway: an http.Handler that routes each request to the primary or the canary,
+// mirrors primary traffic to the shadow, compares the responses, and applies config reloads.
 package proxy
 
 import (
@@ -60,11 +62,11 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 	// 100 idle connections per host, with a total of 200, is enough for two upstreams (primary and canary) at 100 each.
 	// The shadow has a transport of its own, so it never takes connections from this pool.
 	transport := &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: cfg.Timeouts.Dial}).DialContext, // Set a timeout for establishing connections
+		DialContext:           (&net.Dialer{Timeout: cfg.Timeouts.Dial}).DialContext,
 		TLSHandshakeTimeout:   cfg.Timeouts.TLSHandshake,
-		ResponseHeaderTimeout: cfg.Timeouts.ResponseHeader, // Set a timeout for reading response headers from the upstream server
-		MaxIdleConns:          200,                         // Limit the total number of idle connections across all hosts, limiting the number of idle connections helps to prevent resource exhaustion and manage connection reuse efficiently
-		MaxIdleConnsPerHost:   100,                         // Limit the number of idle connections per host, how many concurrent connections can be kept alive to the upstream server
+		ResponseHeaderTimeout: cfg.Timeouts.ResponseHeader,
+		MaxIdleConns:          200,
+		MaxIdleConnsPerHost:   100,
 		IdleConnTimeout:       90 * time.Second,
 	}
 
@@ -211,6 +213,8 @@ func pendingFrom(ctx context.Context) *shadow.Pending {
 	return p
 }
 
+// ServeHTTP proxies r to the upstream the router picks and, for a mirrored request, queues its shadow copy once
+// the client has its response.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	rec := &statusRecorder{ResponseWriter: w}
@@ -251,10 +255,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
 	finished = true
 	a.finish(false)
-	// Known gap: when the reverse proxy aborts (it panics with http.ErrAbortHandler if the client goes away or the
-	// upstream fails partway through a body), this line is skipped, so such requests are missing from
-	// requests_total and the duration histogram. That is why the totals can come out below the number of
-	// requests received.
+	// When the reverse proxy aborts (it panics with http.ErrAbortHandler if the client goes away or the upstream
+	// fails partway through a body), this line is skipped, so such requests are not counted in requests_total or
+	// the duration histogram. The totals can therefore be slightly below the number of requests received.
 	g.metrics.ObserveRequest(up.name, rec.status(), time.Since(start))
 
 	if pending != nil {
@@ -297,18 +300,24 @@ func (s *statusRecorder) status() int {
 
 // Close stops the shadow workers after they finish the shadow requests already queued, and closes idle upstream
 // connections. Call it after the server has stopped sending requests to the gateway.
-func (g *Gateway) Close() {
+func (g *Gateway) Close() { g.Shutdown(context.Background()) }
+
+// Shutdown is Close with a deadline: if ctx ends before the shadow queue has drained, it returns ctx.Err() and
+// stops waiting.
+func (g *Gateway) Shutdown(ctx context.Context) error {
+	var err error
 	if g.shadow != nil {
-		g.shadow.Close()
+		err = g.shadow.Shutdown(ctx)
 	}
 	g.proxy.Transport.(*http.Transport).CloseIdleConnections()
+	return err
 }
 
 // Reload switches the gateway to cfg, which must already be valid (config.Load validates it). It applies what can
-// change while serving (routes, and the shadow's URL, sample percent and methods) and returns the names of the
-// changed settings that need a restart (see config.RestartRequired); those keep their running values. Requests in
-// flight finish with the settings they started with; the next request uses the new ones. Safe to call while
-// serving.
+// change while serving (routes, the shadow's URL, sample percent and methods, and both breakers) and returns the
+// names of the changed settings that need a restart (see config.RestartRequired); those keep their running values.
+// Requests in flight finish with the settings they started with; the next request uses the new ones. Safe to call
+// while serving.
 func (g *Gateway) Reload(cfg *config.Config) (needRestart []string) {
 	g.reloadMu.Lock()
 	defer g.reloadMu.Unlock()

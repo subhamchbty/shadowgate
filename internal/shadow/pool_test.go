@@ -1,6 +1,8 @@
 package shadow
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -399,5 +401,38 @@ func TestPoolCountsDropReasons(t *testing.T) {
 	}
 	if got := p.droppedTotal(); got != 3 {
 		t.Errorf("droppedTotal() = %d, want 3", got)
+	}
+}
+
+func TestPoolShutdownStopsWaitingAtTheDeadline(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{})
+	p := newPool(1, 10, 1<<20, time.Minute, 0, func(*http.Request) bool {
+		close(started)
+		<-release
+		return true
+	})
+	if !p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
+		t.Fatal("enqueue failed")
+	}
+	<-started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := p.shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("shutdown() = %v, want context.DeadlineExceeded while a send is stuck", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("shutdown took %v, want it to stop waiting at the deadline", d)
+	}
+	if p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
+		t.Error("enqueue succeeded after shutdown")
+	}
+
+	// Once the send finishes, a second call drains normally.
+	close(release)
+	if err := p.shutdown(context.Background()); err != nil {
+		t.Errorf("second shutdown() = %v, want nil", err)
 	}
 }

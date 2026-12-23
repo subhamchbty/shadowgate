@@ -1,0 +1,84 @@
+# A gateway in front of three mock upstreams, plus Prometheus:
+#
+#   client -> gateway :8080 -> primary (v1)            80% of traffic
+#                           -> canary  (v2, buggy)     20%, until its breaker opens
+#                           ~> shadow  (v2)            a copy of primary traffic, compared and logged
+#
+# docker compose up --build
+#   gateway:    http://localhost:8080
+#   metrics:    http://localhost:9090/metrics
+#   prometheus: http://localhost:9091
+#
+# Watch the comparison and breaker logs with `docker compose logs -f gateway`. Reload deploy/config.yaml with
+# `docker compose kill -s HUP gateway`.
+
+services:
+  gateway:
+    build:
+      context: .
+      target: gateway
+    image: shadowgate
+    volumes:
+      # The directory, not the file, so edits are seen on reload.
+      - ./deploy:/etc/shadowgate:ro
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    depends_on:
+      - primary
+      - canary
+      - shadow
+    # Longer than timeouts.shutdown, so a graceful shutdown is never cut short by SIGKILL.
+    stop_grace_period: 30s
+    # The image has no curl, so the gateway checks its own /readyz. It fails while draining, too.
+    healthcheck:
+      test: ["CMD", "/gateway", "-healthcheck", "http://127.0.0.1:9090/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  primary:
+    build:
+      context: .
+      target: mock
+    image: shadowgate-mock
+    command: ["-port", "9001", "-version", "v1", "-latency", "10ms"]
+
+  canary:
+    build:
+      context: .
+      target: mock
+    image: shadowgate-mock
+    # A bad release: 60% of requests fail, which opens the canary's breaker.
+    command: ["-port", "9002", "-version", "v2", "-latency", "10ms", "-error-rate", "0.6"]
+
+  shadow:
+    build:
+      context: .
+      target: mock
+    image: shadowgate-mock
+    # The next version, with a subtle bug in 10% of responses: a field renamed away and another changed.
+    command:
+      - "-port"
+      - "9003"
+      - "-version"
+      - "v2"
+      - "-latency"
+      - "15ms"
+      - "-drop-fields"
+      - "user.name"
+      - "-set-fields"
+      - "user.id=2"
+      - "-bug-rate"
+      - "0.1"
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9091:9090"
+    depends_on:
+      gateway:
+        condition: service_healthy

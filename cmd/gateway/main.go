@@ -1,12 +1,25 @@
+// Command gateway runs shadowgate: a reverse proxy that routes traffic between a primary and a canary, mirrors
+// primary traffic to a shadow and compares the responses, and protects both with circuit breakers.
+//
+// Usage:
+//
+//	gateway [-config path] [-healthcheck url]
+//
+// SIGHUP reloads the config file; SIGTERM and SIGINT shut down gracefully.
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -19,9 +32,14 @@ import (
 )
 
 func main() {
-	var cfgPath string
+	var cfgPath, checkURL string
 	flag.StringVar(&cfgPath, "config", "config.yaml", "Path to config file")
+	flag.StringVar(&checkURL, "healthcheck", "", "Instead of serving, GET this URL and exit 0 if it answers 200, 1 otherwise (for container health checks in images without curl)")
 	flag.Parse()
+
+	if checkURL != "" {
+		os.Exit(healthcheck(checkURL))
+	}
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -31,42 +49,180 @@ func main() {
 	// Structured logs, so that shadow mismatches can be searched by request ID, path or field.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
+	for _, w := range cfg.Warnings() {
+		logger.Warn(w)
+	}
 
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	handler, err := proxy.New(cfg, logger, reg)
+	// SIGTERM (from an orchestrator) or SIGINT (Ctrl-C) starts a graceful shutdown. Once it has started the
+	// signals are handed back to the default handling, so a second Ctrl-C kills the process at once.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	context.AfterFunc(ctx, stop)
+
+	a, err := newApp(cfg, logger)
 	if err != nil {
-		log.Fatalf("failed to build gateway: %v", err)
+		log.Fatalf("failed to start: %v", err)
 	}
 
 	if cfg.Canary != nil {
-		log.Printf("Starting gateway on %s with primary %s and canary %s (weight %d)", cfg.Listen, cfg.Primary.URL, cfg.Canary.URL.URL, cfg.Canary.Weight)
+		log.Printf("Starting gateway on %s with primary %s and canary %s (weight %d)", a.addr(), cfg.Primary.URL, cfg.Canary.URL.URL, cfg.Canary.Weight)
 	} else {
-		log.Printf("Starting gateway on %s with primary %s", cfg.Listen, cfg.Primary.URL)
+		log.Printf("Starting gateway on %s with primary %s", a.addr(), cfg.Primary.URL)
 	}
 	if cfg.Shadow != nil {
 		log.Printf("Mirroring %v requests to shadow %s (%v%% sampled)", cfg.Shadow.AllowedMethods(), cfg.Shadow.URL, cfg.Shadow.SamplePercent)
 	}
+	if a.metricsLn != nil {
+		log.Printf("Serving metrics on %s/metrics", a.metricsLn.Addr())
+	}
+
 	// SIGHUP reloads the config file. The channel holds one signal, so several sent during a reload cause one
 	// more reload, not one each.
 	sighup := make(chan os.Signal, 1)
 	signal.Notify(sighup, syscall.SIGHUP)
-	go reloadOnSignal(sighup, cfgPath, handler, logger)
+	go reloadOnSignal(sighup, cfgPath, a.gateway, logger)
 
+	if err := a.run(ctx); err != nil {
+		logger.Error("gateway stopped with an error", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	logger.Info("gateway stopped")
+}
+
+// app is the running gateway: the proxy server, the metrics server and the gateway behind them.
+type app struct {
+	cfg       *config.Config
+	log       *slog.Logger
+	gateway   *proxy.Gateway
+	server    *http.Server
+	ln        net.Listener
+	metrics   *http.Server // nil without metrics_listen
+	metricsLn net.Listener
+	draining  atomic.Bool // set when shutdown starts; /readyz then reports 503
+}
+
+// newApp builds the gateway and opens its listeners. Opening them here, before anything is served, makes a port
+// that is in use an error at startup rather than in a goroutine later.
+func newApp(cfg *config.Config, logger *slog.Logger) (*app, error) {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	g, err := proxy.New(cfg, logger, reg)
+	if err != nil {
+		return nil, fmt.Errorf("build gateway: %w", err)
+	}
+
+	a := &app{
+		cfg:     cfg,
+		log:     logger,
+		gateway: g,
+		server: &http.Server{
+			Handler:           g,
+			ReadHeaderTimeout: 5 * time.Second,    // drops clients that stall before sending their headers
+			ReadTimeout:       30 * time.Second,   // leaves room for a slow upload
+			WriteTimeout:      cfg.Timeouts.Write, // covers the whole proxied response, so it must exceed the upstream's response time
+			IdleTimeout:       60 * time.Second,
+		},
+	}
+	if a.ln, err = net.Listen("tcp", cfg.Listen); err != nil {
+		g.Close()
+		return nil, err
+	}
 	if cfg.MetricsListen != "" {
-		log.Printf("Serving metrics on %s/metrics", cfg.MetricsListen)
-		go func() { log.Fatal(newMetricsServer(cfg.MetricsListen, reg).ListenAndServe()) }()
+		a.metrics = newMetricsServer(cfg.MetricsListen, reg, func() bool { return !a.draining.Load() })
+		if a.metricsLn, err = net.Listen("tcp", cfg.MetricsListen); err != nil {
+			a.ln.Close()
+			g.Close()
+			return nil, err
+		}
+	}
+	return a, nil
+}
+
+// addr is the address the proxy listens on, with the real port when the config asked for port 0.
+func (a *app) addr() string { return a.ln.Addr().String() }
+
+// run serves until ctx is done or a server fails, then shuts down gracefully.
+func (a *app) run(ctx context.Context) error {
+	errc := make(chan error, 2)
+	serve := func(srv *http.Server, ln net.Listener) {
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}
+	go serve(a.server, a.ln)
+	if a.metrics != nil {
+		go serve(a.metrics, a.metricsLn)
 	}
 
-	server := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,    // 5 s for headers catches stalling clients quickly
-		ReadTimeout:       30 * time.Second,   // 30 s total leaves room for a slow upload
-		WriteTimeout:      cfg.Timeouts.Write, // should be greater than the upstream server's default response time to avoid premature timeouts
-		IdleTimeout:       60 * time.Second,
+	var err error
+	select {
+	case <-ctx.Done():
+		a.log.Info("shutting down", slog.String("timeout", a.cfg.Timeouts.ShutdownTimeout().String()))
+	case err = <-errc:
+		a.log.Error("server failed, shutting down", slog.String("error", err.Error()))
 	}
-	log.Fatal(server.ListenAndServe())
+
+	// One deadline for the whole shutdown, drain delay included.
+	sctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeouts.ShutdownTimeout())
+	defer cancel()
+	a.draining.Store(true)
+	// Clients on persistent connections, load balancers included, would keep sending on them until Shutdown closes
+	// them all at once. Without keep-alives each response carries Connection: close, so clients move to another
+	// instance one by one during the drain delay.
+	a.server.SetKeepAlivesEnabled(false)
+	// After a server failure there is nothing to keep serving, so the delay is skipped.
+	if d := a.cfg.Timeouts.DrainDelay; d > 0 && err == nil {
+		a.log.Info("draining: /readyz reports 503, still serving", slog.String("for", d.String()))
+		select {
+		case <-time.After(d):
+		case <-sctx.Done():
+		}
+	}
+	return errors.Join(err, a.shutdown(sctx))
+}
+
+// shutdown stops the gateway in order, within ctx (the rest of the shutdown timeout):
+//
+//  1. The proxy server stops accepting connections and waits for requests in flight. Each queues its shadow copy
+//     as it finishes, so this must come before the shadow queue is drained.
+//  2. The shadow queue drains. That takes at most about max_queue_wait plus one shadow timeout, but the deadline
+//     cuts it short if the timeout is shorter.
+//  3. The metrics server stops last, so the drain can still be scraped.
+//
+// Upgraded connections (WebSockets) are not waited for: http.Server.Shutdown does not track hijacked connections,
+// and they end when the process exits.
+func (a *app) shutdown(ctx context.Context) error {
+	var errs []error
+	if err := a.server.Shutdown(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("finish requests in flight: %w", err))
+	}
+	if err := a.gateway.Shutdown(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("drain shadow queue: %w", err))
+	}
+	if a.metrics != nil {
+		if err := a.metrics.Shutdown(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("stop metrics server: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// healthcheck GETs url and returns the process exit code: 0 for a 200, 1 for anything else. The distroless image has
+// no shell or curl, so a container health check runs the gateway binary itself in this mode, typically against
+// /readyz.
+func healthcheck(url string) int {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintln(os.Stderr, resp.Status)
+		return 1
+	}
+	return 0
 }
 
 // reloader is the part of the gateway that takes a new config.
@@ -93,11 +249,20 @@ func reloadOnSignal(sig <-chan os.Signal, path string, g reloader, log *slog.Log
 	}
 }
 
-// newMetricsServer serves /metrics on its own address. Keeping it off the proxy's listener means a request for
-// /metrics on the gateway is always proxied like any other path, and the metrics can be exposed only internally.
-func newMetricsServer(addr string, reg *prometheus.Registry) *http.Server {
+// newMetricsServer serves /metrics and /readyz on their own address. Keeping them off the proxy's listener means a
+// request for either on the gateway is always proxied like any other path, and they can be exposed only
+// internally. /readyz answers 200 while ready() is true and 503 once it is false (the gateway is draining), so a
+// load balancer stops sending new connections before the listener closes.
+func newMetricsServer(addr string, reg *prometheus.Registry, ready func() bool) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !ready() {
+			http.Error(w, "draining", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok\n"))
+	})
 	return &http.Server{
 		Addr:              addr,
 		Handler:           mux,
