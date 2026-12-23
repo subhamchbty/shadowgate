@@ -119,8 +119,8 @@ func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func()
 }
 
 // Prepare decides whether r is mirrored and, if so, copies what the shadow needs; requestID is carried through to
-// the Result. It returns nil when r is not mirrored. It is called on the request path before r is proxied, never waits for the shadow, and may replace
-// r.Body with an equivalent reader.
+// the Result. It returns nil when r is not mirrored. It is called on the request path before r is proxied, never
+// waits for the shadow, and may replace r.Body with an equivalent reader.
 //
 // The caller proxies r, reports the primary's response with the Pending's capture methods, and then calls Submit.
 // It must call Cancel if it does not get that far (Cancel after Submit does nothing, so it can be deferred).
@@ -270,9 +270,9 @@ func (s *Shadower) TooLarge() uint64 { return s.tooLarge.Load() }
 // Failed reports how many shadow requests got no response (connection error or timeout).
 func (s *Shadower) Failed() uint64 { return s.failed.Load() }
 
-// Update switches to the shadow URL, sample percent, methods and breaker settings in cfg. Requests already prepared still go to the
-// old URL. The other settings (workers, queue, byte budget, timeout, body limits) size the pool and the client,
-// so they are fixed when the Shadower is created and Update ignores them.
+// Update switches to the shadow URL, sample percent, methods and breaker settings in cfg. Requests already
+// prepared still go to the old URL. The other settings (workers, queue, byte budget, timeout, body limits) size
+// the pool and the client, so they are fixed when the Shadower is created and Update ignores them.
 //
 // Update must not be called concurrently with itself.
 func (s *Shadower) Update(cfg *config.ShadowConfig) { s.route.Store(s.newRoute(cfg, s.route.Load())) }
