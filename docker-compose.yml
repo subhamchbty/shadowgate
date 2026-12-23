@@ -16,7 +16,7 @@ services:
   gateway:
     build:
       context: .
-      target: gateway
+      target: weir
     image: weir
     volumes:
       # The directory, not the file, so edits are seen on reload.
@@ -32,7 +32,7 @@ services:
     stop_grace_period: 30s
     # The image has no curl, so the gateway checks its own /readyz. It fails while draining, too.
     healthcheck:
-      test: ["CMD", "/gateway", "-healthcheck", "http://127.0.0.1:9090/readyz"]
+      test: ["CMD", "/weir", "-healthcheck", "http://127.0.0.1:9090/readyz"]
       interval: 5s
       timeout: 3s
       retries: 3

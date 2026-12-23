@@ -1,0 +1,46 @@
+# Builds the release binaries and creates the GitHub release for a v* tag. Run by .github/workflows/release.yml.
+# The container image is built and pushed by that workflow, from the Dockerfile.
+#
+# To try it locally without publishing: goreleaser release --snapshot --clean
+version: 2
+
+project_name: weir
+
+builds:
+  - main: ./cmd/weir
+    binary: weir
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Tag }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - config.yaml
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  # GitHub's generated notes, which list the pull requests merged since the last release.
+  use: github-native
+
+release:
+  # Tags such as v0.2.0-rc.1 are published as pre-releases.
+  prerelease: auto
+  footer: |
+    ## Container image
+
+    ```sh
+    docker pull ghcr.io/subhamchbty/weir:{{ .Version }}
+    ```

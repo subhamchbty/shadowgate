@@ -1,9 +1,9 @@
-// Command gateway runs weir: a reverse proxy that routes traffic between a primary and a canary, mirrors
+// Command weir runs a reverse proxy that routes traffic between a primary and a canary, mirrors
 // primary traffic to a shadow and compares the responses, and protects both with circuit breakers.
 //
 // Usage:
 //
-//	gateway [-config path] [-healthcheck url]
+//	weir [-config path] [-healthcheck url] [-version]
 //
 // SIGHUP reloads the config file; SIGTERM and SIGINT shut down gracefully.
 package main
@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -31,12 +32,21 @@ import (
 	"github.com/subhamchbty/weir/internal/proxy"
 )
 
+// version is set at build time by release builds, with -ldflags "-X main.version=v1.2.3".
+var version = ""
+
 func main() {
 	var cfgPath, checkURL string
+	var showVersion bool
 	flag.StringVar(&cfgPath, "config", "config.yaml", "Path to config file")
 	flag.StringVar(&checkURL, "healthcheck", "", "Instead of serving, GET this URL and exit 0 if it answers 200, 1 otherwise (for container health checks in images without curl)")
+	flag.BoolVar(&showVersion, "version", false, "Print the version and exit")
 	flag.Parse()
 
+	if showVersion {
+		fmt.Println("weir", buildVersion())
+		return
+	}
 	if checkURL != "" {
 		os.Exit(healthcheck(checkURL))
 	}
@@ -65,9 +75,9 @@ func main() {
 	}
 
 	if cfg.Canary != nil {
-		log.Printf("Starting gateway on %s with primary %s and canary %s (weight %d)", a.addr(), cfg.Primary.URL, cfg.Canary.URL.URL, cfg.Canary.Weight)
+		log.Printf("Starting weir %s on %s with primary %s and canary %s (weight %d)", buildVersion(), a.addr(), cfg.Primary.URL, cfg.Canary.URL.URL, cfg.Canary.Weight)
 	} else {
-		log.Printf("Starting gateway on %s with primary %s", a.addr(), cfg.Primary.URL)
+		log.Printf("Starting weir %s on %s with primary %s", buildVersion(), a.addr(), cfg.Primary.URL)
 	}
 	if cfg.Shadow != nil {
 		log.Printf("Mirroring %v requests to shadow %s (%v%% sampled)", cfg.Shadow.AllowedMethods(), cfg.Shadow.URL, cfg.Shadow.SamplePercent)
@@ -205,6 +215,19 @@ func (a *app) shutdown(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// buildVersion returns the version set at build time, or else the module version that the go command records: the
+// tag for go install ...@v1.2.3, or a pseudo-version built from the commit for a build in a git checkout. Without
+// either, as in a build from a copy of the source with no .git, it returns "dev".
+func buildVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
 }
 
 // healthcheck GETs url and returns the process exit code: 0 for a 200, 1 for anything else. The distroless image has
