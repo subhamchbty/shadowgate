@@ -95,6 +95,10 @@ type CompareConfig struct {
 // last Window, at least MinRequests requests were seen and any configured limit was crossed: the share of failures
 // (connection errors and 5xx) reached ErrorPercent, or the p95 or p99 latency to response headers went over its
 // limit. A limit left at 0 is not checked, but at least one must be set.
+//
+// A percentile needs enough outcomes to mean anything: below 100 the p99 is simply the slowest request, so one
+// outlier would open the breaker. The p95 limit is therefore checked only from 20 outcomes in the window and the
+// p99 only from 100, whatever MinRequests is. Under lighter traffic, use the p95, or the error rate alone.
 type BreakerConfig struct {
 	Window       time.Duration `yaml:"window"`        // how far back outcomes are counted
 	MinRequests  int           `yaml:"min_requests"`  // fewer outcomes than this in the window never open the breaker

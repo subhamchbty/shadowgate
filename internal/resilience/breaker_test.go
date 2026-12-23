@@ -73,9 +73,28 @@ func TestBreakerTrips(t *testing.T) {
 		{
 			name:  "p99 over its limit",
 			noP95: true,
-			// 1 of 10 over 500ms: with 10 samples the slowest one is the p99.
-			send:     func(b *Breaker) { run(b, 9, false, time.Millisecond); run(b, 1, false, time.Second) },
+			// 2 of 100 over 500ms: the p99 is the 99th sample, which is slow.
+			send:     func(b *Breaker) { run(b, 98, false, time.Millisecond); run(b, 2, false, time.Second) },
 			wantOpen: true,
+		},
+		{
+			name:     "p99 tolerates one outlier in 100",
+			noP95:    true,
+			send:     func(b *Breaker) { run(b, 99, false, time.Millisecond); run(b, 1, false, time.Second) },
+			wantOpen: false,
+		},
+		{
+			name:  "p99 not checked below 100 outcomes",
+			noP95: true,
+			// With 99 outcomes the p99 is the slowest one; it must not open the breaker on its own.
+			send:     func(b *Breaker) { run(b, 98, false, time.Millisecond); run(b, 1, false, time.Second) },
+			wantOpen: false,
+		},
+		{
+			name: "p95 not checked below 20 outcomes",
+			// Over the minimum of 10 outcomes, but too few for a p95 that tolerates an outlier.
+			send:     func(b *Breaker) { run(b, 18, false, time.Millisecond); run(b, 1, false, 200*time.Millisecond) },
+			wantOpen: false,
 		},
 	}
 

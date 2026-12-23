@@ -14,8 +14,8 @@ canary:
     window: 10s          # outcomes counted over the last 10s
     min_requests: 20     # never opens on fewer outcomes than this
     error_percent: 50    # connection errors and 5xx; 0 to leave out
-    p95_latency: 500ms   # to response headers; 0 to leave out
-    p99_latency: 2s
+    p95_latency: 500ms   # to response headers; 0 to leave out; checked from 20 outcomes in the window
+    p99_latency: 2s      # checked only from 100 outcomes: below that the p99 is the single slowest request
     open_for: 30s        # then let probes through
     half_open_probes: 5  # all must succeed (and be within the larger latency limit) to close
 shadow:
@@ -39,7 +39,9 @@ shadow:
     window: 30s
     min_requests: 20
     error_percent: 50
-    p99_latency: 1500ms  # under the 2s timeout, so a shadow that keeps timing out trips it on latency too
+    # p95, not p99: the p99 needs 100 outcomes in the window before it is checked, which light traffic never
+    # reaches. Under the 2s timeout, so a shadow that keeps timing out trips it on latency too.
+    p95_latency: 1500ms
     open_for: 1m
     half_open_probes: 3
 timeouts:

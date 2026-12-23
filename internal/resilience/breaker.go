@@ -33,8 +33,10 @@ func (s State) String() string {
 //
 // Closed, it lets every request through and counts outcomes over a sliding window. Once the window holds at least
 // MinRequests outcomes, it opens when the failure rate reaches ErrorPercent or the p95 or p99 latency is over its
-// limit. Open, it refuses requests for OpenFor, then turns half-open and lets HalfOpenProbes requests through. If
-// all of them succeed it closes with an empty window; the first one that fails or is too slow opens it again.
+// limit. A latency limit also waits for enough outcomes to tolerate one outlier: 20 for p95, 100 for p99.
+//
+// Open, it refuses requests for OpenFor, then turns half-open and lets HalfOpenProbes requests through. If all of
+// them succeed it closes with an empty window; the first one that fails or is too slow opens it again.
 //
 // A nil *Breaker lets everything through, so callers need no checks when no breaker is configured.
 type Breaker struct {
@@ -204,6 +206,14 @@ func (b *Breaker) outcome(failed bool, latency time.Duration) counts {
 	return c
 }
 
+// The fewest samples a percentile limit is checked on. With fewer, the percentile is the slowest sample (for
+// p99, below 100 samples; for p95, below 20), so a single slow request would open the breaker. From these counts
+// on, at least one outlier is tolerated: n - ceil(q × n) >= 1 needs n >= 1/(1-q).
+const (
+	p95Samples = 20
+	p99Samples = 100
+)
+
 // tripped reports whether the outcomes in the window call for opening. Called with mu held.
 func (b *Breaker) tripped() bool {
 	c := b.window.sum(b.now())
@@ -213,9 +223,9 @@ func (b *Breaker) tripped() bool {
 	switch {
 	case b.cfg.ErrorPercent > 0 && float64(c.failed)*100 >= b.cfg.ErrorPercent*float64(c.total):
 		return true
-	case b.cfg.P95Latency > 0 && overPercentile(c.overP95, c.total, 0.95):
+	case b.cfg.P95Latency > 0 && c.total >= p95Samples && overPercentile(c.overP95, c.total, 0.95):
 		return true
-	case b.cfg.P99Latency > 0 && overPercentile(c.overP99, c.total, 0.99):
+	case b.cfg.P99Latency > 0 && c.total >= p99Samples && overPercentile(c.overP99, c.total, 0.99):
 		return true
 	}
 	return false
