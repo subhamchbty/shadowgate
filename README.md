@@ -193,6 +193,9 @@ The tests cover reloads under concurrent load (run with `-race`), every breaker 
 50-case comparator table, the shadow pool's limits, and graceful shutdown with a request in flight. Load test
 results are in [docs/load-test.md](docs/load-test.md).
 
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) checks `gofmt`, runs `go vet` and `go test -race`, and
+builds both images on every pull request.
+
 ## Known limitations
 
 - Arrays are compared by position, so a reordered list shows up as changes.
