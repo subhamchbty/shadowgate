@@ -1,4 +1,4 @@
-// Command upstream is a configurable HTTP service for testing shadowgate. It answers every path with a small JSON
+// Command upstream is a configurable HTTP service for testing weir. It answers every path with a small JSON
 // document and can add latency, return errors, and inject differences (dropped fields, changed fields, a different
 // status) into a share of its responses, so that the gateway's breakers and comparator have something to find.
 package main

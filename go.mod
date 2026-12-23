@@ -1,4 +1,4 @@
-module github.com/subhamchbty/shadowgate
+module github.com/subhamchbty/weir
 
 go 1.26.5
 

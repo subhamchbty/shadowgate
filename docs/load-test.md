@@ -32,9 +32,9 @@ doesn't wait for it. It admits only what a worker can reach within `max_queue_wa
 reading their bodies:
 
 ```
-shadowgate_shadow_dropped_total{reason="queue_depth"} 1891
-shadowgate_shadow_expired_total 26
-shadowgate_shadow_duration_seconds_count 72
+weir_shadow_dropped_total{reason="queue_depth"} 1891
+weir_shadow_expired_total 26
+weir_shadow_duration_seconds_count 72
 ```
 
 These counts come out the same on every run, unlike the latencies. The shadow takes exactly 1s and requests arrive
@@ -57,10 +57,10 @@ Clients saw 13 errors out of 2,000. Without the breaker, about 240 requests woul
 drawn for the canary went to the primary:
 
 ```
-shadowgate_breaker_state{upstream="canary"} 2
-shadowgate_canary_breaker_rejected_total 392
-shadowgate_requests_total{code="200",upstream="primary"} 1978
-shadowgate_requests_total{code="500",upstream="canary"} 13
+weir_breaker_state{upstream="canary"} 2
+weir_canary_breaker_rejected_total 392
+weir_requests_total{code="200",upstream="primary"} 1978
+weir_requests_total{code="500",upstream="canary"} 13
 ```
 
 After `open_for` (5s) it let 5 probes through. The canary was still failing, so one probe failed and the breaker
@@ -82,8 +82,8 @@ Success       [ratio]   100.00%
 Status Codes            200:3000
 Latencies     p99 11.47ms, max 13.30ms
 
-shadowgate_requests_total{code="200",upstream="canary"} 1492
-shadowgate_requests_total{code="200",upstream="primary"} 1508
+weir_requests_total{code="200",upstream="canary"} 1492
+weir_requests_total{code="200",upstream="primary"} 1508
 ```
 
 No request failed across both reloads. The split matches the schedule: 5s at 0%, 5s at 50% and 5s at 100% puts

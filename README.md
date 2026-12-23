@@ -1,12 +1,12 @@
-# shadowgate
+# weir
 
-[![CI](https://github.com/subhamchbty/shadowgate/actions/workflows/ci.yml/badge.svg)](https://github.com/subhamchbty/shadowgate/actions/workflows/ci.yml)
+[![CI](https://github.com/subhamchbty/weir/actions/workflows/ci.yml/badge.svg)](https://github.com/subhamchbty/weir/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A reverse proxy for releasing new versions of HTTP services safely, with canary routing, traffic shadowing with
 response diffing, and circuit breakers.
 
-Put shadowgate in front of a service and point it at the current version (the **primary**). Then:
+Put weir in front of a service and point it at the current version (the **primary**). Then:
 
 - send a percentage of live traffic to a new version (the **canary**);
 - mirror traffic to another version (the **shadow**) in the background, without affecting clients, and see exactly
@@ -33,15 +33,15 @@ Put shadowgate in front of a service and point it at the current version (the **
 
 ## Quick start
 
-The Compose stack runs shadowgate in front of three mock upstreams, with Prometheus:
+The Compose stack runs weir in front of three mock upstreams, with Prometheus:
 
 - the **primary** is v1;
 - the **canary** is v2 and fails 60% of requests;
 - the **shadow** is v2 with a bug in 10% of responses.
 
 ```sh
-git clone https://github.com/subhamchbty/shadowgate.git
-cd shadowgate
+git clone https://github.com/subhamchbty/weir.git
+cd weir
 docker compose up --build
 ```
 
@@ -50,7 +50,7 @@ Then:
 ```sh
 curl localhost:8080/api                    # proxied to the primary or the canary
 docker compose logs -f gateway             # shadow mismatches and breaker state changes
-curl -s localhost:9090/metrics | grep '^shadowgate_'
+curl -s localhost:9090/metrics | grep '^weir_'
 open http://localhost:9091                 # Prometheus
 ```
 
@@ -64,17 +64,17 @@ Within seconds the canary's breaker opens and its traffic moves to the primary. 
 
 ## Installation
 
-shadowgate requires Go 1.26 or later to build.
+weir requires Go 1.26 or later to build.
 
 ```sh
-go install github.com/subhamchbty/shadowgate/cmd/gateway@latest
+go install github.com/subhamchbty/weir/cmd/gateway@latest
 ```
 
 This installs a binary named `gateway`. To build the container images from source:
 
 ```sh
-docker build --target gateway -t shadowgate .
-docker build --target mock -t shadowgate-mock .   # the mock upstream used in the examples
+docker build --target gateway -t weir .
+docker build --target mock -t weir-mock .   # the mock upstream used in the examples
 ```
 
 ## Usage
@@ -93,10 +93,10 @@ gateway -config /path/to/config.yaml
 | `SIGHUP`            | Reload the config file (see [Reloading](#reloading)).      |
 | `SIGTERM`, `SIGINT` | Shut down gracefully (see [Shutdown](#shutdown)). A second `SIGINT` exits at once. |
 
-In a container, mount a directory over `/etc/shadowgate` rather than a single file:
+In a container, mount a directory over `/etc/weir` rather than a single file:
 
 ```sh
-docker run -v "$PWD/deploy:/etc/shadowgate:ro" -p 8080:8080 -p 9090:9090 shadowgate
+docker run -v "$PWD/deploy:/etc/weir:ro" -p 8080:8080 -p 9090:9090 weir
 ```
 
 Editors often save by replacing the file, and a single-file bind mount keeps showing the old one after a reload. The
@@ -163,7 +163,7 @@ All canary settings apply on reload.
 
 Only requests routed to the primary are mirrored, since comparing the shadow with the canary would mix up two
 changes. Protocol upgrades (WebSocket) are never mirrored. Shadow requests carry the header
-`X-Shadowgate-Shadow: true`.
+`X-Weir-Shadow: true`.
 
 ### `shadow.compare`
 
@@ -256,7 +256,7 @@ Query string values are left out of logged URLs unless `log_values` is on.
 
 ### Metrics
 
-All metrics are prefixed `shadowgate_`, alongside the standard Go runtime and process metrics.
+All metrics are prefixed `weir_`, alongside the standard Go runtime and process metrics.
 
 | Metric                          | Type      | Labels / description                                                  |
 |---------------------------------|-----------|-----------------------------------------------------------------------|
@@ -281,7 +281,7 @@ All metrics are prefixed `shadowgate_`, alongside the standard Go runtime and pr
 flowchart LR
     client([client])
 
-    subgraph gateway [shadowgate]
+    subgraph gateway [weir]
         router[router]
         cb{{canary breaker}}
         copy[copy sampled request<br/>and primary response]
@@ -386,4 +386,4 @@ for behaviour changes. For a larger change, open an issue first to discuss the a
 
 ## License
 
-shadowgate is released under the [MIT License](LICENSE).
+weir is released under the [MIT License](LICENSE).

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
+	"github.com/subhamchbty/weir/internal/config"
 )
 
 // newClient builds the HTTP client for shadow requests. It has a transport of its own instead of sharing the

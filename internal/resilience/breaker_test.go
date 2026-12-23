@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
+	"github.com/subhamchbty/weir/internal/config"
 )
 
 // fakeClock is a clock that moves only when told to.

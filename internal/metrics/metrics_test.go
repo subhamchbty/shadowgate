@@ -11,10 +11,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
-	"github.com/subhamchbty/shadowgate/internal/diff"
-	"github.com/subhamchbty/shadowgate/internal/resilience"
-	"github.com/subhamchbty/shadowgate/internal/shadow"
+	"github.com/subhamchbty/weir/internal/config"
+	"github.com/subhamchbty/weir/internal/diff"
+	"github.com/subhamchbty/weir/internal/resilience"
+	"github.com/subhamchbty/weir/internal/shadow"
 )
 
 func TestObserveRequest(t *testing.T) {
@@ -102,20 +102,20 @@ func TestRegisterShadow(t *testing.T) {
 	RegisterShadow(reg, s)
 
 	want := `
-# HELP shadowgate_shadow_dropped_total Shadow requests dropped before being queued, by reason: queue_depth, byte_budget or closed.
-# TYPE shadowgate_shadow_dropped_total counter
-shadowgate_shadow_dropped_total{reason="byte_budget"} 0
-shadowgate_shadow_dropped_total{reason="closed"} 1
-shadowgate_shadow_dropped_total{reason="queue_depth"} 0
-# HELP shadowgate_shadow_failed_total Shadow requests that got no response (connection error or timeout).
-# TYPE shadowgate_shadow_failed_total counter
-shadowgate_shadow_failed_total 1
-# HELP shadowgate_shadow_too_large_total Sampled requests not mirrored because the request body was over the limit.
-# TYPE shadowgate_shadow_too_large_total counter
-shadowgate_shadow_too_large_total 1
+# HELP weir_shadow_dropped_total Shadow requests dropped before being queued, by reason: queue_depth, byte_budget or closed.
+# TYPE weir_shadow_dropped_total counter
+weir_shadow_dropped_total{reason="byte_budget"} 0
+weir_shadow_dropped_total{reason="closed"} 1
+weir_shadow_dropped_total{reason="queue_depth"} 0
+# HELP weir_shadow_failed_total Shadow requests that got no response (connection error or timeout).
+# TYPE weir_shadow_failed_total counter
+weir_shadow_failed_total 1
+# HELP weir_shadow_too_large_total Sampled requests not mirrored because the request body was over the limit.
+# TYPE weir_shadow_too_large_total counter
+weir_shadow_too_large_total 1
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want),
-		"shadowgate_shadow_dropped_total", "shadowgate_shadow_failed_total", "shadowgate_shadow_too_large_total"); err != nil {
+		"weir_shadow_dropped_total", "weir_shadow_failed_total", "weir_shadow_too_large_total"); err != nil {
 		t.Error(err)
 	}
 }
@@ -130,27 +130,27 @@ func TestBreakerMetrics(t *testing.T) {
 	RegisterBreakerState(reg, "shadow", func() resilience.State { return resilience.Closed })
 
 	want := `
-# HELP shadowgate_breaker_state State of the upstream's circuit breaker: 0 closed, 1 half-open, 2 open. 0 when it has no breaker.
-# TYPE shadowgate_breaker_state gauge
-shadowgate_breaker_state{upstream="canary"} 2
-shadowgate_breaker_state{upstream="shadow"} 0
-# HELP shadowgate_canary_breaker_rejected_total Requests drawn for the canary but sent to the primary because the canary's breaker was open or half-open with its probes taken.
-# TYPE shadowgate_canary_breaker_rejected_total counter
-shadowgate_canary_breaker_rejected_total 2
+# HELP weir_breaker_state State of the upstream's circuit breaker: 0 closed, 1 half-open, 2 open. 0 when it has no breaker.
+# TYPE weir_breaker_state gauge
+weir_breaker_state{upstream="canary"} 2
+weir_breaker_state{upstream="shadow"} 0
+# HELP weir_canary_breaker_rejected_total Requests drawn for the canary but sent to the primary because the canary's breaker was open or half-open with its probes taken.
+# TYPE weir_canary_breaker_rejected_total counter
+weir_canary_breaker_rejected_total 2
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want),
-		"shadowgate_breaker_state", "shadowgate_canary_breaker_rejected_total"); err != nil {
+		"weir_breaker_state", "weir_canary_breaker_rejected_total"); err != nil {
 		t.Error(err)
 	}
 
 	// Read on every scrape, so a change shows without registering again.
 	state = resilience.HalfOpen
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(`
-# HELP shadowgate_breaker_state State of the upstream's circuit breaker: 0 closed, 1 half-open, 2 open. 0 when it has no breaker.
-# TYPE shadowgate_breaker_state gauge
-shadowgate_breaker_state{upstream="canary"} 1
-shadowgate_breaker_state{upstream="shadow"} 0
-`), "shadowgate_breaker_state"); err != nil {
+# HELP weir_breaker_state State of the upstream's circuit breaker: 0 closed, 1 half-open, 2 open. 0 when it has no breaker.
+# TYPE weir_breaker_state gauge
+weir_breaker_state{upstream="canary"} 1
+weir_breaker_state{upstream="shadow"} 0
+`), "weir_breaker_state"); err != nil {
 		t.Error(err)
 	}
 }

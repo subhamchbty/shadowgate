@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
-	"github.com/subhamchbty/shadowgate/internal/shadow"
+	"github.com/subhamchbty/weir/internal/config"
+	"github.com/subhamchbty/weir/internal/shadow"
 )
 
 // newTestAnalyzer returns an analyzer that logs JSON lines, from debug level up, into the returned buffer.

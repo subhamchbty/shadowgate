@@ -7,12 +7,12 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/subhamchbty/shadowgate/internal/diff"
-	"github.com/subhamchbty/shadowgate/internal/resilience"
-	"github.com/subhamchbty/shadowgate/internal/shadow"
+	"github.com/subhamchbty/weir/internal/diff"
+	"github.com/subhamchbty/weir/internal/resilience"
+	"github.com/subhamchbty/weir/internal/shadow"
 )
 
-const namespace = "shadowgate"
+const namespace = "weir"
 
 // Comparison results, the values of the result label of shadow_comparisons_total.
 const (

@@ -1,4 +1,4 @@
-// Command gateway runs shadowgate: a reverse proxy that routes traffic between a primary and a canary, mirrors
+// Command gateway runs weir: a reverse proxy that routes traffic between a primary and a canary, mirrors
 // primary traffic to a shadow and compares the responses, and protects both with circuit breakers.
 //
 // Usage:
@@ -27,8 +27,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
-	"github.com/subhamchbty/shadowgate/internal/proxy"
+	"github.com/subhamchbty/weir/internal/config"
+	"github.com/subhamchbty/weir/internal/proxy"
 )
 
 func main() {

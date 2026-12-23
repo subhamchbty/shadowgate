@@ -19,12 +19,12 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
+	"github.com/subhamchbty/weir/internal/config"
 )
 
 func TestMetricsServer(t *testing.T) {
 	reg := prometheus.NewRegistry()
-	c := prometheus.NewCounter(prometheus.CounterOpts{Name: "shadowgate_test_total", Help: "test"})
+	c := prometheus.NewCounter(prometheus.CounterOpts{Name: "weir_test_total", Help: "test"})
 	reg.MustRegister(c)
 	c.Inc()
 
@@ -37,7 +37,7 @@ func TestMetricsServer(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "shadowgate_test_total 1") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "weir_test_total 1") {
 		t.Errorf("/metrics = %d %q, want 200 with the registered counter", resp.StatusCode, body)
 	}
 

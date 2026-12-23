@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/shadow"
+	"github.com/subhamchbty/weir/internal/shadow"
 )
 
 // newUpgradeServer returns an upstream that accepts an "Upgrade: echo" handshake with 101 Switching Protocols and

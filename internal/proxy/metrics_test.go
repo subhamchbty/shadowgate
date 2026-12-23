@@ -59,22 +59,22 @@ func TestGatewayMetrics(t *testing.T) {
 	g.Close() // waits for the shadow comparison
 
 	want := `
-# HELP shadowgate_requests_total Requests proxied, by upstream (primary or canary) and status code returned to the client.
-# TYPE shadowgate_requests_total counter
-shadowgate_requests_total{code="200",upstream="primary"} 1
-# HELP shadowgate_shadow_comparisons_total Shadow responses compared with the primary's, by result: match, mismatch, error (a side gave no response), truncated (statuses equal, a body was cut off) or body_disabled (statuses equal, body comparison turned off).
-# TYPE shadowgate_shadow_comparisons_total counter
-shadowgate_shadow_comparisons_total{result="mismatch"} 1
-# HELP shadowgate_shadow_mismatches_total Shadow mismatches by kind: status or body. One comparison can count as both.
-# TYPE shadowgate_shadow_mismatches_total counter
-shadowgate_shadow_mismatches_total{kind="body"} 1
+# HELP weir_requests_total Requests proxied, by upstream (primary or canary) and status code returned to the client.
+# TYPE weir_requests_total counter
+weir_requests_total{code="200",upstream="primary"} 1
+# HELP weir_shadow_comparisons_total Shadow responses compared with the primary's, by result: match, mismatch, error (a side gave no response), truncated (statuses equal, a body was cut off) or body_disabled (statuses equal, body comparison turned off).
+# TYPE weir_shadow_comparisons_total counter
+weir_shadow_comparisons_total{result="mismatch"} 1
+# HELP weir_shadow_mismatches_total Shadow mismatches by kind: status or body. One comparison can count as both.
+# TYPE weir_shadow_mismatches_total counter
+weir_shadow_mismatches_total{kind="body"} 1
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want),
-		"shadowgate_requests_total", "shadowgate_shadow_comparisons_total", "shadowgate_shadow_mismatches_total"); err != nil {
+		"weir_requests_total", "weir_shadow_comparisons_total", "weir_shadow_mismatches_total"); err != nil {
 		t.Error(err)
 	}
 	// The shadow's own counters are registered too.
-	if n, err := testutil.GatherAndCount(reg, "shadowgate_shadow_dropped_total"); err != nil || n != 3 {
+	if n, err := testutil.GatherAndCount(reg, "weir_shadow_dropped_total"); err != nil || n != 3 {
 		t.Errorf("shadow_dropped_total series = %d (%v), want 3, one per reason", n, err)
 	}
 }
