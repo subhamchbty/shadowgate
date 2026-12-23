@@ -58,14 +58,23 @@ type ShadowConfig struct {
 	MaxBodyBytes  int64         `yaml:"max_body_bytes"` // requests with a larger body are not mirrored; left out, it is 0 and only bodyless requests are mirrored
 	Workers       int           `yaml:"workers"`        // fixed number of goroutines sending shadow requests
 	QueueSize     int           `yaml:"queue_size"`     // most shadow requests waiting for a worker; fewer are admitted when the shadow is too slow to reach them within MaxQueueWait
-	// MaxQueuedBytes caps the body bytes held by shadow requests that are queued or being sent; more are dropped.
-	// It must be at least MaxBodyBytes, so it may be left out (0) only when MaxBodyBytes is 0.
+	// MaxQueuedBytes caps the bytes held by shadow requests that are waiting or being sent: the request body plus the
+	// primary's response body kept for comparison. More are dropped. It must be at least MaxBodyBytes +
+	// Compare.MaxBodyBytes, so that the largest request fits; it may be left out (0) only when both are 0.
 	// Without it the worst case is QueueSize × MaxBodyBytes.
 	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
 	// MaxQueueWait is how long a shadow request may wait for a worker before it is skipped as stale.
 	// It also bounds how long shutdown spends draining the queue.
 	MaxQueueWait time.Duration `yaml:"max_queue_wait"`
 	Methods      []string      `yaml:"methods"` // methods that may be mirrored; defaults to DefaultShadowMethods
+	Compare      CompareConfig `yaml:"compare"`
+}
+
+// CompareConfig controls how shadow responses are compared with primary responses.
+type CompareConfig struct {
+	// MaxBodyBytes is how much of each response body (primary and shadow) is kept for comparison. A longer body is
+	// compared by status and latency only. Left out, it is 0 and bodies are not compared at all.
+	MaxBodyBytes int64 `yaml:"max_body_bytes"`
 }
 
 // DefaultShadowMethods are the methods mirrored when none are configured. Only safe methods are on by default:
@@ -164,13 +173,15 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	if s.MaxBodyBytes < 0 {
 		errs = append(errs, fmt.Errorf("shadow max body bytes must not be negative, got %d", s.MaxBodyBytes))
 	}
-	// Only body bytes are charged to this budget. When max body bytes is 0 only bodyless requests are mirrored, so
-	// 0 (or leaving it out) is allowed then; whenever bodies are mirrored, the second check requires a real budget.
-	if s.MaxQueuedBytes < 0 {
+	if s.Compare.MaxBodyBytes < 0 {
+		errs = append(errs, fmt.Errorf("shadow compare max body bytes must not be negative, got %d", s.Compare.MaxBodyBytes))
+	}
+	// Only request bodies and captured primary bodies are charged to this budget. When neither is kept, 0 (or
+	// leaving it out) is allowed; otherwise the second check requires a budget the largest request fits in.
+	if need := s.MaxBodyBytes + max(s.Compare.MaxBodyBytes, 0); s.MaxQueuedBytes < 0 {
 		errs = append(errs, fmt.Errorf("shadow max queued bytes must not be negative, got %d", s.MaxQueuedBytes))
-	} else if s.MaxQueuedBytes < s.MaxBodyBytes {
-		// The largest body that may be mirrored would never fit in the queue.
-		errs = append(errs, fmt.Errorf("shadow max queued bytes (%d) must be at least max body bytes (%d)", s.MaxQueuedBytes, s.MaxBodyBytes))
+	} else if s.MaxQueuedBytes < need {
+		errs = append(errs, fmt.Errorf("shadow max queued bytes (%d) must be at least max body bytes + compare max body bytes (%d)", s.MaxQueuedBytes, need))
 	}
 	if s.MaxQueueWait <= 0 {
 		errs = append(errs, errors.New("shadow max queue wait must be greater than 0"))

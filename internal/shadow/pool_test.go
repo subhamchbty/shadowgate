@@ -191,7 +191,7 @@ func TestPoolSkipsRequestsThatWaitedTooLong(t *testing.T) {
 
 // blockedPool returns a pool with one worker that is busy with a request until release is called, so that
 // everything else stays in the queue.
-func blockedPool(t *testing.T, queueSize int, maxBytes int64) (p *pool, release func()) {
+func blockedPool(t *testing.T, queueSize int, maxBytes int64) (p *pool[*http.Request], release func()) {
 	t.Helper()
 	started := make(chan struct{}, 1)
 	done := make(chan struct{})
@@ -210,34 +210,37 @@ func blockedPool(t *testing.T, queueSize int, maxBytes int64) (p *pool, release 
 	return p, func() { close(done) }
 }
 
-func TestReservationHoldsQueueSlot(t *testing.T) {
+func TestReservationDoesNotHoldQueueSlot(t *testing.T) {
 	p, release := blockedPool(t, 2, 1<<20)
 	defer p.close()
 	defer release()
 
-	a, ok1 := p.reserve(0)
-	b, ok2 := p.reserve(0)
-	if !ok1 || !ok2 {
-		t.Fatal("reserve() = false while the queue has room")
+	// Reservations hold bytes only, so more can be held than the queue has room for, as while waiting for a
+	// slow primary.
+	var held []*reservation[*http.Request]
+	for range 3 {
+		res, ok := p.reserve(0)
+		if !ok {
+			t.Fatal("reserve() = false with an empty queue")
+		}
+		held = append(held, res)
 	}
-	// Both slots are taken by reservations, although nothing is in the channel yet.
-	if _, ok := p.reserve(0); ok {
-		t.Fatal("reserve() = true with every slot reserved, want false")
+
+	// The depth is checked again on submit: the third finds the queue full and is dropped.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if !held[0].submit(req, 0) || !held[1].submit(req, 0) {
+		t.Fatal("submit() = false while the queue has room")
+	}
+	if held[2].submit(req, 0) {
+		t.Error("submit() = true with the queue full, want false")
 	}
 	if got := p.dropped.Load(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
 	}
 
-	a.cancel()
-	c, ok := p.reserve(0)
-	if !ok {
-		t.Fatal("reserve() = false after a cancel freed a slot")
-	}
-
-	// A reservation guarantees room, so submitting never blocks or drops.
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	if !b.submit(req, 0) || !c.submit(req, 0) {
-		t.Error("submit() = false on a held reservation")
+	// With the queue full, a new reservation is refused up front.
+	if _, ok := p.reserve(0); ok {
+		t.Error("reserve() = true with the queue full, want false")
 	}
 }
 
@@ -320,29 +323,38 @@ func TestPoolAdmitsOnlyUsefulDepth(t *testing.T) {
 	}
 }
 
-func TestReserveStopsAtUsefulDepth(t *testing.T) {
+func TestEnqueueStopsAtUsefulDepth(t *testing.T) {
+	started := make(chan struct{}, 2)
 	release := make(chan struct{})
-	p := newPool(2, 100, 1<<20, 100*time.Millisecond, 50*time.Millisecond, func(*http.Request) { <-release })
+	p := newPool(2, 100, 1<<20, 100*time.Millisecond, 50*time.Millisecond, func(*http.Request) {
+		started <- struct{}{}
+		<-release
+	})
 	defer p.close()
 	defer close(release)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
 
-	var held []reservation
-	for {
-		res, ok := p.reserve(0)
-		if !ok {
-			break
-		}
-		held = append(held, res)
+	// Occupy both workers, so that everything after waits in the queue.
+	p.enqueue(req, 0)
+	p.enqueue(req, 0)
+	<-started
+	<-started
+
+	queued := 0
+	for p.enqueue(req, 0) {
+		queued++
 	}
-	if len(held) != 4 {
-		t.Errorf("reserved %d slots, want 4 (2 workers × 100ms / 50ms) although the queue holds 100", len(held))
+	if queued != 4 {
+		t.Errorf("queued %d requests, want 4 (2 workers × 100ms / 50ms) although the queue holds 100", queued)
 	}
 	if got := p.dropped.Load(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
 	}
-	for _, r := range held {
-		r.cancel()
-	}
+	// Keep draining started, so that the workers do not block on it while the queued requests finish.
+	go func() {
+		for range started {
+		}
+	}()
 }
 
 func TestObserveMovingAverage(t *testing.T) {

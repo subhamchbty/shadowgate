@@ -93,9 +93,16 @@ func TestResolveWeightedUpstream(t *testing.T) {
 				},
 			}
 
-			got := r.resolveWeightedUpstream()
-			if got != tc.want {
-				t.Errorf("resolveWeightedUpstream() = %v, want %v", got, tc.want)
+			got := r.pick()
+			if got.url != tc.want {
+				t.Errorf("pick() = %v, want %v", got.url, tc.want)
+			}
+			wantName := primaryName
+			if tc.want == canaryURL {
+				wantName = canaryName
+			}
+			if got.name != wantName {
+				t.Errorf("pick() name = %q, want %q", got.name, wantName)
 			}
 		})
 	}
@@ -146,7 +153,7 @@ func TestProxyRoutesToSelectedUpstream(t *testing.T) {
 					t.Errorf("intN called with %d, want 100", n)
 				}
 				return tc.roll
-			})
+			}, nil)
 
 			req := httptest.NewRequest("GET", "/test", nil)
 			rec := httptest.NewRecorder()
@@ -194,7 +201,7 @@ func TestGatewayMirrorsToShadow(t *testing.T) {
 			Write:          10 * time.Second,
 		},
 	}
-	g := newGateway(cfg, func(int) int { return 0 })
+	g := newGateway(cfg, func(int) int { return 0 }, nil)
 	defer g.Close()
 
 	rec := httptest.NewRecorder()

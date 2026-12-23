@@ -87,11 +87,26 @@ func TestConfigValidate(t *testing.T) {
 		{name: "zero max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = 0 }},
 		{name: "negative max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = -1 }, wantErrs: []string{"max body bytes"}},
 		{name: "negative max queued bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = -1 }, wantErrs: []string{"max queued bytes must not be negative"}},
-		{name: "zero max queued bytes while bodies are mirrored", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = 0 }, wantErrs: []string{"must be at least max body bytes"}},
-		{name: "zero max queued bytes when only bodyless requests are mirrored", mutate: func(c *Config) {
+		{name: "zero max queued bytes while bodies are mirrored", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = 0 }, wantErrs: []string{"must be at least max body bytes + compare max body bytes"}},
+		{name: "zero max queued bytes when no bodies are kept", mutate: func(c *Config) {
 			c.Shadow.MaxBodyBytes = 0
+			c.Shadow.Compare.MaxBodyBytes = 0
 			c.Shadow.MaxQueuedBytes = 0
 		}},
+		{name: "zero max queued bytes when only response bodies are kept", mutate: func(c *Config) {
+			c.Shadow.MaxBodyBytes = 0
+			c.Shadow.Compare.MaxBodyBytes = 1
+			c.Shadow.MaxQueuedBytes = 0
+		}, wantErrs: []string{"must be at least max body bytes + compare max body bytes (1)"}},
+		{name: "max queued bytes fits request and response bodies exactly", mutate: func(c *Config) {
+			c.Shadow.Compare.MaxBodyBytes = 1 << 20
+			c.Shadow.MaxQueuedBytes = 2 << 20
+		}},
+		{name: "max queued bytes one short of request and response bodies", mutate: func(c *Config) {
+			c.Shadow.Compare.MaxBodyBytes = 1 << 20
+			c.Shadow.MaxQueuedBytes = 2<<20 - 1
+		}, wantErrs: []string{"must be at least"}},
+		{name: "negative compare max body bytes", mutate: func(c *Config) { c.Shadow.Compare.MaxBodyBytes = -1 }, wantErrs: []string{"compare max body bytes must not be negative"}},
 		{name: "max queued bytes below max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes - 1 }, wantErrs: []string{"must be at least max body bytes"}},
 		{name: "max queued bytes equal to max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes }},
 		{name: "zero max queue wait", mutate: func(c *Config) { c.Shadow.MaxQueueWait = 0 }, wantErrs: []string{"max queue wait"}},
@@ -171,6 +186,8 @@ shadow:
   max_queued_bytes: 8388608
   max_queue_wait: 500ms
   methods: ["GET", "PUT"]
+  compare:
+    max_body_bytes: 65536
 timeouts:
   dial: 2s
   tls_handshake: 2s
@@ -209,6 +226,7 @@ func TestLoadConfig(t *testing.T) {
 		MaxQueuedBytes: 8 << 20,
 		MaxQueueWait:   500 * time.Millisecond,
 		Methods:        []string{"GET", "PUT"},
+		Compare:        CompareConfig{MaxBodyBytes: 64 << 10},
 	}
 	if cfg.Shadow == nil {
 		t.Fatal("Shadow = nil, want a shadow config")

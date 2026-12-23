@@ -53,10 +53,10 @@ func TestMirror(t *testing.T) {
 	srv, got := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Methods = []string{"POST"}
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader("payload"))
-	s.Mirror(req)
+	mirror(s, req)
 	s.Close()
 
 	select {
@@ -94,11 +94,11 @@ func TestMirrorSkips(t *testing.T) {
 			srv, got := newShadowServer(t)
 			cfg := shadowConfig(t, srv.URL)
 			cfg.SamplePercent = tc.percent
-			s := newShadower(cfg, srv.Client(), func() float64 { return tc.roll })
+			s := newShadower(cfg, srv.Client(), func() float64 { return tc.roll }, nil)
 
 			req := httptest.NewRequest(tc.method, "/", strings.NewReader(tc.body))
 			req.ContentLength = -1
-			s.Mirror(req)
+			mirror(s, req)
 			s.Close()
 
 			select {
@@ -117,9 +117,9 @@ func TestMirrorSamplePercent(t *testing.T) {
 	srv, got := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
 	cfg.SamplePercent = 30
-	s := newShadower(cfg, srv.Client(), func() float64 { return 0.29 })
+	s := newShadower(cfg, srv.Client(), func() float64 { return 0.29 }, nil)
 
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
 	s.Close()
 
 	if len(got) != 1 {
@@ -130,10 +130,10 @@ func TestMirrorSamplePercent(t *testing.T) {
 func TestSendCountsFailures(t *testing.T) {
 	srv, _ := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil)
 	srv.Close() // nothing is listening any more
 
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
 	s.Close()
 
 	if got := s.Failed(); got != 1 {
@@ -154,11 +154,11 @@ func TestMirrorOutlivesClientRequest(t *testing.T) {
 		gotValue <- r.Context().Value(ctxKey{})
 		return base.RoundTrip(r)
 	})
-	s := newShadower(shadowConfig(t, srv.URL), client, rand.Float64)
+	s := newShadower(shadowConfig(t, srv.URL), client, rand.Float64, nil)
 
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "request-id"))
 	req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
-	s.Mirror(req)
+	mirror(s, req)
 	cancel() // the client is done before the shadow has been sent
 	s.Close()
 
@@ -185,10 +185,10 @@ func TestSendTimesOut(t *testing.T) {
 
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Timeout = 50 * time.Millisecond
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil)
 
 	start := time.Now()
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
 	s.Close()
 
 	if elapsed := time.Since(start); elapsed > time.Second {
@@ -216,10 +216,10 @@ func TestMirrorRespectsByteBudget(t *testing.T) {
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Methods = []string{"POST"}
 	cfg.MaxQueuedBytes = 16 // room for two 8-byte bodies
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil)
 
 	for range 3 {
-		s.Mirror(httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345678")))
+		mirror(s, httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345678")))
 	}
 	close(release)
 	s.Close()
@@ -250,9 +250,9 @@ func blockedShadower(t *testing.T, cfg *config.ShadowConfig) (s *Shadower, relea
 	u, _ := url.Parse(srv.URL)
 	cfg.URL = config.URL{URL: u}
 	cfg.Workers = 1
-	s = newShadower(cfg, srv.Client(), rand.Float64)
+	s = newShadower(cfg, srv.Client(), rand.Float64, nil)
 
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
 	<-arrived
 	return s, func() { close(done) }
 }
@@ -265,13 +265,13 @@ func TestMirrorDoesNotReadBodyWhenQueueIsFull(t *testing.T) {
 	defer s.Close()
 	defer release()
 
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil)) // takes the only queue slot
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil)) // takes the only queue slot
 
 	body := &countingReader{r: strings.NewReader("payload")}
 	req := httptest.NewRequest(http.MethodPost, "/", body)
 	req.ContentLength = -1
 	origBody := req.Body
-	s.Mirror(req)
+	mirror(s, req)
 
 	if s.Dropped() != 1 {
 		t.Fatalf("Dropped() = %d, want 1", s.Dropped())
@@ -296,13 +296,13 @@ func TestMirrorReservesOnlyWhatTheBodyNeeds(t *testing.T) {
 	// Unknown length: 100 bytes are reserved while reading, and 95 are given back once the body is known.
 	chunked := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345"))
 	chunked.ContentLength = -1
-	s.Mirror(chunked)
+	mirror(s, chunked)
 	if got := s.pool.bytes.Load(); got != 5 {
 		t.Errorf("bytes held after a chunked 5-byte body = %d, want 5", got)
 	}
 
 	// Known length: exactly Content-Length is reserved, so a 95-byte body fits next to the 5 bytes held.
-	s.Mirror(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 95))))
+	mirror(s, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 95))))
 	if got := s.pool.bytes.Load(); got != 100 {
 		t.Errorf("bytes held = %d, want 100", got)
 	}
@@ -314,7 +314,7 @@ func TestMirrorReservesOnlyWhatTheBodyNeeds(t *testing.T) {
 	body := &countingReader{r: strings.NewReader("1")}
 	req := httptest.NewRequest(http.MethodPost, "/", body)
 	req.ContentLength = -1
-	s.Mirror(req)
+	mirror(s, req)
 	if s.Dropped() != 1 || body.n != 0 {
 		t.Errorf("Dropped() = %d, bytes read = %d, want 1 and 0", s.Dropped(), body.n)
 	}
@@ -324,21 +324,21 @@ func TestMirrorCountsTooLarge(t *testing.T) {
 	srv, got := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL) // MaxBodyBytes is 16
 	cfg.Methods = []string{"POST"}
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil)
 
 	declared := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 17)))
-	s.Mirror(declared) // Content-Length 17
+	mirror(s, declared) // Content-Length 17
 
 	chunked := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 17)))
 	chunked.ContentLength = -1
-	s.Mirror(chunked)
+	mirror(s, chunked)
 
 	fits := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 16)))
-	s.Mirror(fits)
+	mirror(s, fits)
 
 	unreadable := httptest.NewRequest(http.MethodPost, "/", errReader{errors.New("client went away")})
 	unreadable.ContentLength = -1
-	s.Mirror(unreadable)
+	mirror(s, unreadable)
 	s.Close()
 
 	if n := s.TooLarge(); n != 2 {
@@ -349,5 +349,12 @@ func TestMirrorCountsTooLarge(t *testing.T) {
 	}
 	if n := s.Dropped(); n != 0 {
 		t.Errorf("Dropped() = %d, want 0: a body that is too large is not a drop", n)
+	}
+}
+
+// mirror runs a request through Prepare and Submit as the gateway does, without a primary response.
+func mirror(s *Shadower, r *http.Request) {
+	if p := s.Prepare(r); p != nil {
+		p.Submit()
 	}
 }
