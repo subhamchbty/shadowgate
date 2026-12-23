@@ -148,6 +148,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
+	// Known gap: when the reverse proxy aborts (it panics with http.ErrAbortHandler if the client goes away or the
+	// upstream fails partway through a body), this line is skipped, so such requests are missing from
+	// requests_total and the duration histogram. That is why the totals can come out below the number of
+	// requests received.
 	g.metrics.ObserveRequest(up.name, rec.status(), time.Since(start))
 
 	if pending != nil {
