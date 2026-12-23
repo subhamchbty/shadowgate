@@ -17,10 +17,10 @@ services:
     build:
       context: .
       target: gateway
-    image: shadowgate
+    image: weir
     volumes:
       # The directory, not the file, so edits are seen on reload.
-      - ./deploy:/etc/shadowgate:ro
+      - ./deploy:/etc/weir:ro
     ports:
       - "8080:8080"
       - "9090:9090"
@@ -42,14 +42,14 @@ services:
     build:
       context: .
       target: mock
-    image: shadowgate-mock
+    image: weir-mock
     command: ["-port", "9001", "-version", "v1", "-latency", "10ms"]
 
   canary:
     build:
       context: .
       target: mock
-    image: shadowgate-mock
+    image: weir-mock
     # A bad release: 60% of requests fail, which opens the canary's breaker.
     command: ["-port", "9002", "-version", "v2", "-latency", "10ms", "-error-rate", "0.6"]
 
@@ -57,7 +57,7 @@ services:
     build:
       context: .
       target: mock
-    image: shadowgate-mock
+    image: weir-mock
     # The next version, with a subtle bug in 10% of responses: a field renamed away and another changed.
     command:
       - "-port"

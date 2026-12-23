@@ -1,4 +1,4 @@
-// Package config loads and validates shadowgate's YAML configuration, and says which changes a reload can apply.
+// Package config loads and validates weir's YAML configuration, and says which changes a reload can apply.
 package config
 
 import (
@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/subhamchbty/shadowgate/internal/diff"
+	"github.com/subhamchbty/weir/internal/diff"
 )
 
 // URL is an absolute http or https URL in the config file.

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
-	"github.com/subhamchbty/shadowgate/internal/shadow"
+	"github.com/subhamchbty/weir/internal/config"
+	"github.com/subhamchbty/weir/internal/shadow"
 )
 
 // newJSONServer returns an upstream that answers every request with status and body after delay.

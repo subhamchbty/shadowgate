@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/resilience"
+	"github.com/subhamchbty/weir/internal/resilience"
 )
 
 // Pending is a mirrored request between Prepare and Submit: its shadow copy is ready and the primary's response is

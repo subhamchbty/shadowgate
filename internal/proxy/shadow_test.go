@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
+	"github.com/subhamchbty/weir/internal/config"
 )
 
 // newHangingServer returns an upstream that does not answer until the caller gives up or release is called.

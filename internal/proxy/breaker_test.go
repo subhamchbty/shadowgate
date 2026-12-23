@@ -13,8 +13,8 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
-	"github.com/subhamchbty/shadowgate/internal/resilience"
+	"github.com/subhamchbty/weir/internal/config"
+	"github.com/subhamchbty/weir/internal/resilience"
 )
 
 func testBreakerConfig() *config.BreakerConfig {

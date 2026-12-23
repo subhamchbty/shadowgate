@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
-	"github.com/subhamchbty/shadowgate/internal/resilience"
+	"github.com/subhamchbty/weir/internal/config"
+	"github.com/subhamchbty/weir/internal/resilience"
 )
 
 // maxDrainBytes is how much of a shadow response is read past the captured part so that its connection can be

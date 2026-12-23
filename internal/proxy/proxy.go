@@ -1,4 +1,4 @@
-// Package proxy is the shadowgate gateway: an http.Handler that routes each request to the primary or the canary,
+// Package proxy is the weir gateway: an http.Handler that routes each request to the primary or the canary,
 // mirrors primary traffic to the shadow, compares the responses, and applies config reloads.
 package proxy
 
@@ -15,10 +15,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
-	"github.com/subhamchbty/shadowgate/internal/metrics"
-	"github.com/subhamchbty/shadowgate/internal/resilience"
-	"github.com/subhamchbty/shadowgate/internal/shadow"
+	"github.com/subhamchbty/weir/internal/config"
+	"github.com/subhamchbty/weir/internal/metrics"
+	"github.com/subhamchbty/weir/internal/resilience"
+	"github.com/subhamchbty/weir/internal/shadow"
 )
 
 // Gateway proxies each request to the primary or the canary and, when a shadow is configured, mirrors requests that

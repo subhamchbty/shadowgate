@@ -13,7 +13,7 @@ import (
 
 // Header marks a request as mirrored traffic, so that the shadow (and its logs) can tell it apart from real traffic
 // and skip anything that must not happen twice.
-const Header = "X-Shadowgate-Shadow"
+const Header = "X-Weir-Shadow"
 
 // methodSet is the allowlist of methods that may be mirrored.
 type methodSet map[string]struct{}

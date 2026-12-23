@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
+	"github.com/subhamchbty/weir/internal/config"
 )
 
 // TestReloadUnderConcurrentLoad swaps configs as fast as it can while requests are served from several goroutines.

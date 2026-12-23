@@ -9,10 +9,10 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/subhamchbty/shadowgate/internal/config"
-	"github.com/subhamchbty/shadowgate/internal/diff"
-	"github.com/subhamchbty/shadowgate/internal/metrics"
-	"github.com/subhamchbty/shadowgate/internal/shadow"
+	"github.com/subhamchbty/weir/internal/config"
+	"github.com/subhamchbty/weir/internal/diff"
+	"github.com/subhamchbty/weir/internal/metrics"
+	"github.com/subhamchbty/weir/internal/shadow"
 )
 
 // RequestIDHeader carries the ID that ties a client request to its primary request, its shadow copy and the logs.

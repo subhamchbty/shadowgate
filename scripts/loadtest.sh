@@ -100,7 +100,7 @@ attack() {
 
 # metrics PATTERN prints the gateway's metrics whose names match PATTERN.
 metrics() {
-	curl -s http://127.0.0.1:19090/metrics | grep -E "^shadowgate_($1)" || true
+	curl -s http://127.0.0.1:19090/metrics | grep -E "^weir_($1)" || true
 }
 
 scenario_shadow() {
