@@ -94,5 +94,9 @@ func (s *Shadower) Dropped() uint64 { return s.pool.dropped.Load() }
 // Failed reports how many shadow requests got no response (connection error or timeout).
 func (s *Shadower) Failed() uint64 { return s.failed.Load() }
 
-// Close stops accepting shadow requests and waits for queued ones to finish.
-func (s *Shadower) Close() { s.pool.close() }
+// Close stops accepting shadow requests, waits for queued ones to finish, then closes the idle keep-alive
+// connections, whose read and write goroutines would otherwise outlive the Shadower.
+func (s *Shadower) Close() {
+	s.pool.close()
+	s.client.CloseIdleConnections()
+}

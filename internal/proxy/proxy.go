@@ -63,11 +63,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.proxy.ServeHTTP(w, r)
 }
 
-// Close stops the shadow workers after they finish the shadow requests already queued.
+// Close stops the shadow workers after they finish the shadow requests already queued, and closes idle upstream
+// connections. Call it after the server has stopped sending requests to the gateway.
 func (g *Gateway) Close() {
 	if g.shadow != nil {
 		g.shadow.Close()
 	}
+	g.proxy.Transport.(*http.Transport).CloseIdleConnections()
 }
 
 type router struct {

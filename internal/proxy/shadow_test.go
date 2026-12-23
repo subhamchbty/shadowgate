@@ -1,0 +1,133 @@
+package proxy
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/subhamchbty/shadowgate/internal/config"
+)
+
+// newHangingServer returns an upstream that does not answer until the caller gives up or release is called.
+// Call release before closing the gateway: Close drains the queue, which against a hanging shadow would take
+// (queued requests / workers) * shadow timeout.
+func newHangingServer(t *testing.T) (srv *httptest.Server, release func()) {
+	t.Helper()
+	done := make(chan struct{})
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	var once sync.Once
+	return srv, func() { once.Do(func() { close(done) }) }
+}
+
+func newFastServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("primary"))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func shadowedConfig(t *testing.T, primaryURL, shadowURL string, shadowTimeout time.Duration, workers, queue int) *config.Config {
+	t.Helper()
+	return &config.Config{
+		Primary: config.URL{URL: mustParseURL(t, primaryURL)},
+		Shadow: &config.ShadowConfig{
+			URL:          config.URL{URL: mustParseURL(t, shadowURL)},
+			SampleRate:   1,
+			Timeout:      shadowTimeout,
+			MaxBodyBytes: 1024,
+			Workers:      workers,
+			QueueSize:    queue,
+		},
+		Timeouts: config.Timeouts{
+			Dial:           2 * time.Second,
+			TLSHandshake:   2 * time.Second,
+			ResponseHeader: 2 * time.Second,
+			Write:          10 * time.Second,
+		},
+	}
+}
+
+// get sends one request through the gateway and returns how long the client waited.
+func get(t *testing.T, g *Gateway) time.Duration {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	g.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	elapsed := time.Since(start)
+
+	if rec.Code != http.StatusOK || rec.Body.String() != "primary" {
+		t.Fatalf("client got %d %q, want 200 %q", rec.Code, rec.Body.String(), "primary")
+	}
+	return elapsed
+}
+
+func TestHangingShadowAddsNoLatency(t *testing.T) {
+	primary := newFastServer(t)
+	shadowUpstream, release := newHangingServer(t)
+
+	// The shadow timeout is far longer than any client should wait.
+	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 5*time.Second, 2, 100), func(int) int { return 0 })
+	defer g.Close()
+	defer release()
+
+	for i := range 20 {
+		if elapsed := get(t, g); elapsed > 500*time.Millisecond {
+			t.Fatalf("request %d took %v with a hanging shadow, want it unaffected", i, elapsed)
+		}
+	}
+}
+
+func TestFullShadowQueueDropsInsteadOfBlocking(t *testing.T) {
+	primary := newFastServer(t)
+	shadowUpstream, release := newHangingServer(t)
+
+	// One worker and one queue slot: at most two shadow requests are held, every other one is dropped.
+	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 5*time.Second, 1, 1), func(int) int { return 0 })
+	defer g.Close()
+	defer release()
+
+	const n = 10
+	for i := range n {
+		if elapsed := get(t, g); elapsed > 500*time.Millisecond {
+			t.Fatalf("request %d took %v with a full shadow queue, want it unaffected", i, elapsed)
+		}
+	}
+
+	if got := g.shadow.Dropped(); got < n-2 {
+		t.Errorf("Dropped() = %d, want at least %d", got, n-2)
+	}
+}
+
+func TestGatewayCloseLeaksNoGoroutines(t *testing.T) {
+	primary := newFastServer(t)
+	// No release: the 50ms shadow timeout is what frees the workers here.
+	shadowUpstream, _ := newHangingServer(t)
+	before := runtime.NumGoroutine()
+
+	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 50*time.Millisecond, 4, 100), func(int) int { return 0 })
+	for range 10 {
+		get(t, g)
+	}
+	g.Close()
+
+	// Goroutines on both sides of a closed connection exit asynchronously, so give them a moment.
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > before {
+		if time.Now().After(deadline) {
+			buf := make([]byte, 1<<16)
+			t.Fatalf("goroutines: %d before, %d after Close\n%s", before, runtime.NumGoroutine(), buf[:runtime.Stack(buf, true)])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
