@@ -312,39 +312,12 @@ All metrics are prefixed `weir_`, alongside the standard Go runtime and process 
 
 ## How it works
 
-```mermaid
-%%{init: {"theme": "neutral"}}%%
-flowchart LR
-    client([client])
-
-    subgraph gateway [weir]
-        router[router]
-        cb{{canary breaker}}
-        copy[copy sampled request<br/>and primary response]
-        queue[shadow queue]
-        workers[workers]
-        sb{{shadow breaker}}
-        cmp[comparator]
-    end
-
-    subgraph upstreams
-        canary([canary])
-        primary([primary])
-        shadow([shadow])
-    end
-
-    obs[logs and metrics]
-
-    client --> router
-    router -->|weight %| cb
-    router -->|the rest| copy
-    cb -->|open| copy
-    cb -->|closed| canary
-    copy --> primary
-    copy --> queue --> workers
-    workers --> sb --> shadow
-    workers --> cmp --> obs
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
+    <img alt="The client's request goes through weir to the primary or the canary, and the response comes back unchanged. Later, weir sends the same request to the shadow and diffs the two responses." src="docs/assets/how-it-works-light.svg" width="840">
+  </picture>
+</p>
 
 1. The router picks the upstream from an immutable snapshot of the routes. A request drawn for the canary goes to
    the primary while the canary's breaker refuses it.
