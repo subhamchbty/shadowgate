@@ -1,6 +1,7 @@
 package shadow
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -96,9 +97,10 @@ type job[T any] struct {
 	enqueued time.Time
 }
 
-// send returns false when it skipped the item without doing the work (the shadow's breaker refused it); such a
-// send is not measured, for the same reason an expired one is not.
-// initialLatency is the send duration assumed until the first send has been measured; 0 means no assumption.
+// newPool starts workers goroutines that call send for each queued item. send returns false when it skipped the
+// item without doing the work (the shadow's breaker refused it); such a send is not measured, for the same reason an
+// expired one is not. initialLatency is the send duration assumed until the first send has been measured; 0 means
+// no assumption.
 func newPool[T any](workers, queueSize int, maxBytes int64, maxWait, initialLatency time.Duration, send func(T) bool) *pool[T] {
 	p := &pool[T]{
 		jobs:      make(chan job[T], queueSize),
@@ -133,9 +135,9 @@ func (p *pool[T]) work() {
 
 // observe adds one send duration to the moving average, weighting the newest send 1/8.
 //
-// Known race, left on purpose: if two workers finish their first sends at the same time, one can win the Swap and
-// the other can run its compare-and-swap before the winner's Store, which then overwrites it. One sample is lost
-// once, at startup; the average is an estimate either way, so it does no harm.
+// If two workers finish their first sends at the same moment, one can win the Swap and the other can run its
+// compare-and-swap before the winner's Store, which then overwrites it. At most one sample is lost, once, at
+// startup. That is harmless for an estimate, so it is not worth a lock on every send.
 func (p *pool[T]) observe(d time.Duration) {
 	if !p.measured.Swap(true) {
 		p.latency.Store(int64(d)) // the first real measurement replaces the initial estimate
@@ -254,15 +256,28 @@ func (p *pool[T]) enqueue(item T, size int64) bool {
 
 // close stops accepting requests and waits for the workers to finish the ones already queued. Because a request
 // older than maxWait is skipped, close returns within about maxWait plus the time of one send.
-func (p *pool[T]) close() {
+func (p *pool[T]) close() { p.shutdown(context.Background()) }
+
+// shutdown is close with a deadline: it stops accepting requests and waits for the queue to drain, but returns
+// ctx.Err() if ctx ends first. The workers then keep going on their own until the queue is empty; the caller is
+// expected to be exiting. It may be called more than once.
+func (p *pool[T]) shutdown(ctx context.Context) error {
 	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return
+	if !p.closed {
+		p.closed = true
+		close(p.jobs)
 	}
-	p.closed = true
-	close(p.jobs)
 	p.mu.Unlock()
 
-	p.wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		p.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

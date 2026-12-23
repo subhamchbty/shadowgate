@@ -18,6 +18,7 @@ const (
 	Open                  // requests are refused until OpenFor has passed
 )
 
+// String returns the state's name as used in logs: closed, half_open or open.
 func (s State) String() string {
 	switch s {
 	case Closed:

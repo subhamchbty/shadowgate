@@ -19,6 +19,3 @@ coverage.html
 .idea/
 *.swp
 .DS_Store
-
-# Internal Task files
-TASKS.md

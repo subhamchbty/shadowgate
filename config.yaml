@@ -4,7 +4,7 @@
 # Everything else needs a restart and is logged as such: listen, metrics_listen, timeouts, adding or removing the
 # shadow block (set sample_percent to 0 to stop mirroring instead), and the other shadow settings.
 listen: ":8080"
-metrics_listen: ":9090" # /metrics is served here, never on the proxy's listener; leave out to serve no metrics
+metrics_listen: ":9090" # serves /metrics and /readyz, never on the proxy's listener; leave out to serve neither
 primary: "http://localhost:9001"
 canary:
   url: "http://localhost:9002"
@@ -49,3 +49,10 @@ timeouts:
   tls_handshake: 2s
   response_header: 10s
   write: 30s
+  # On SIGTERM/SIGINT: drain delay, finish requests in flight, drain the shadow queue; 25s if left out. Shorter than
+  # write here, so a request near the 30s write limit can be cut off during shutdown (logged as a warning at start):
+  # a deliberate trade-off, to finish within the 30s grace period orchestrators usually give.
+  shutdown: 25s
+  # Behind a load balancer or in Kubernetes, set a few seconds: /readyz (on metrics_listen) reports 503 and the proxy
+  # keeps serving for this long before closing, so new connections are not refused while the balancer catches up.
+  drain_delay: 0s
