@@ -59,6 +59,7 @@ type ShadowConfig struct {
 	Workers       int           `yaml:"workers"`        // fixed number of goroutines sending shadow requests
 	QueueSize     int           `yaml:"queue_size"`     // most shadow requests waiting for a worker; fewer are admitted when the shadow is too slow to reach them within MaxQueueWait
 	// MaxQueuedBytes caps the body bytes held by shadow requests that are queued or being sent; more are dropped.
+	// It must be at least MaxBodyBytes, so it may be left out (0) only when MaxBodyBytes is 0.
 	// Without it the worst case is QueueSize × MaxBodyBytes.
 	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
 	// MaxQueueWait is how long a shadow request may wait for a worker before it is skipped as stale.
@@ -163,8 +164,10 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	if s.MaxBodyBytes < 0 {
 		errs = append(errs, fmt.Errorf("shadow max body bytes must not be negative, got %d", s.MaxBodyBytes))
 	}
-	if s.MaxQueuedBytes <= 0 {
-		errs = append(errs, fmt.Errorf("shadow max queued bytes must be greater than 0, got %d", s.MaxQueuedBytes))
+	// Only body bytes are charged to this budget. When max body bytes is 0 only bodyless requests are mirrored, so
+	// 0 (or leaving it out) is allowed then; whenever bodies are mirrored, the second check requires a real budget.
+	if s.MaxQueuedBytes < 0 {
+		errs = append(errs, fmt.Errorf("shadow max queued bytes must not be negative, got %d", s.MaxQueuedBytes))
 	} else if s.MaxQueuedBytes < s.MaxBodyBytes {
 		// The largest body that may be mirrored would never fit in the queue.
 		errs = append(errs, fmt.Errorf("shadow max queued bytes (%d) must be at least max body bytes (%d)", s.MaxQueuedBytes, s.MaxBodyBytes))

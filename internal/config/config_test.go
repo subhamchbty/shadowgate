@@ -86,7 +86,12 @@ func TestConfigValidate(t *testing.T) {
 		{name: "zero shadow timeout", mutate: func(c *Config) { c.Shadow.Timeout = 0 }, wantErrs: []string{"shadow timeout"}},
 		{name: "zero max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = 0 }},
 		{name: "negative max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = -1 }, wantErrs: []string{"max body bytes"}},
-		{name: "zero max queued bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = 0 }, wantErrs: []string{"max queued bytes must be greater than 0"}},
+		{name: "negative max queued bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = -1 }, wantErrs: []string{"max queued bytes must not be negative"}},
+		{name: "zero max queued bytes while bodies are mirrored", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = 0 }, wantErrs: []string{"must be at least max body bytes"}},
+		{name: "zero max queued bytes when only bodyless requests are mirrored", mutate: func(c *Config) {
+			c.Shadow.MaxBodyBytes = 0
+			c.Shadow.MaxQueuedBytes = 0
+		}},
 		{name: "max queued bytes below max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes - 1 }, wantErrs: []string{"must be at least max body bytes"}},
 		{name: "max queued bytes equal to max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes }},
 		{name: "zero max queue wait", mutate: func(c *Config) { c.Shadow.MaxQueueWait = 0 }, wantErrs: []string{"max queue wait"}},
