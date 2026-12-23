@@ -63,7 +63,16 @@ Then:
 curl localhost:8080/api                    # proxied to the primary or the canary
 docker compose logs -f gateway             # shadow mismatches and breaker state changes
 curl -s localhost:9090/metrics | grep '^weir_'
-open http://localhost:9091                 # Prometheus
+xdg-open http://localhost:9091             # Prometheus; on macOS, use open
+```
+
+On Windows, in PowerShell:
+
+```powershell
+curl.exe localhost:8080/api
+docker compose logs -f gateway
+curl.exe -s localhost:9090/metrics | Select-String '^weir_'
+Start-Process http://localhost:9091
 ```
 
 Within seconds the canary's breaker opens and its traffic moves to the primary. The shadow's bug shows up in the logs:
@@ -228,6 +237,9 @@ kill -HUP "$(pidof gateway)"
 docker compose kill -s HUP gateway
 ```
 
+Windows has no `SIGHUP`, so a gateway running natively there has to be restarted to pick up changes. The
+`docker compose` command works on Windows too, because the container runs Linux.
+
 ### Shutdown
 
 On `SIGTERM` or `SIGINT`, all within `timeouts.shutdown`:
@@ -347,10 +359,12 @@ flowchart LR
 - **The primary has no breaker.** There's nothing to fall back to, so an open breaker would turn a slow primary into
   an outage.
 
-## Performance
+## Load test results
 
-From [`scripts/loadtest.sh`](scripts/loadtest.sh), at 200 requests per second against a primary that takes 10ms.
-Full results are in [docs/load-test.md](docs/load-test.md).
+From [`scripts/loadtest.sh`](scripts/loadtest.sh), run on one Apple Silicon Mac with the gateway, mock upstreams and
+load generator on the same machine, at 200 requests per second against a primary that takes 10ms. This is not a
+throughput limit, and latencies will differ on other machines; compare the runs with each other. Full results are in
+[docs/load-test.md](docs/load-test.md).
 
 | Scenario                                             | Result                                              |
 |------------------------------------------------------|-----------------------------------------------------|
@@ -376,6 +390,8 @@ go vet ./...
 go test -race ./...
 scripts/loadtest.sh            # needs ports 18080, 19090 and 19001–19004
 ```
+
+On Windows, run `scripts/loadtest.sh` inside WSL: it is a Bash script and reloads the gateway with `SIGHUP`.
 
 | Path                  | Contents                                                                        |
 |-----------------------|---------------------------------------------------------------------------------|

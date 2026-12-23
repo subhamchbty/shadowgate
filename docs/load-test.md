@@ -99,4 +99,4 @@ RATE=500 DURATION=20s scripts/loadtest.sh shadow
 ```
 
 It needs Go and ports 18080, 19090 and 19001–19004. Vegeta is installed into a temporary directory at a pinned
-version.
+version. On Windows, run it inside WSL.
