@@ -7,7 +7,7 @@ shadow:
   url: "http://localhost:9003"
   sample_percent: 100 # percent of eligible requests mirrored, 0 to 100; fractions such as 0.5 are allowed
   timeout: 2s
-  max_body_bytes: 1048576
+  max_body_bytes: 1048576 # larger bodies are not mirrored; if left out it is 0, so only requests without a body are mirrored
   workers: 8
   queue_size: 1000
   max_queued_bytes: 67108864 # 64 MiB across all queued shadow bodies, instead of up to queue_size × max_body_bytes
