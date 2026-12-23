@@ -79,9 +79,6 @@ func TestCaptureBothResponses(t *testing.T) {
 	if r.Primary.Status != http.StatusOK || string(r.Primary.Body) != `{"v":1}` || r.Primary.Truncated {
 		t.Errorf("primary = %d %q truncated=%v, want 200 {\"v\":1} complete", r.Primary.Status, r.Primary.Body, r.Primary.Truncated)
 	}
-	if r.Primary.Header.Get("Content-Type") != "application/json" {
-		t.Errorf("primary Content-Type = %q, want application/json", r.Primary.Header.Get("Content-Type"))
-	}
 	if r.Shadow.Status != http.StatusAccepted || string(r.Shadow.Body) != `{"v":2}` || r.Shadow.Truncated {
 		t.Errorf("shadow = %d %q truncated=%v, want 202 {\"v\":2} complete", r.Shadow.Status, r.Shadow.Body, r.Shadow.Truncated)
 	}

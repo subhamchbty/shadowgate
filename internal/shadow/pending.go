@@ -35,7 +35,6 @@ func (p *Pending) MarkSent() { p.sent = time.Now() }
 // Such a body is not captured, so it is marked truncated and not compared.
 func (p *Pending) CaptureResponse(resp *http.Response) {
 	p.primary.Status = resp.StatusCode
-	p.primary.Header = resp.Header.Clone()
 	if !p.sent.IsZero() {
 		p.primary.Latency = time.Since(p.sent)
 	}

@@ -19,10 +19,10 @@ import (
 // reused. A larger response is cut off and its connection closed instead.
 const maxDrainBytes = 256 << 10
 
-// Response is what is kept of one upstream response for comparison.
+// Response is what is kept of one upstream response for comparison. Headers are not kept, because nothing
+// compares them yet.
 type Response struct {
 	Status int
-	Header http.Header
 	Body   []byte // at most the compare limit
 	// Truncated means Body is not the whole body: it was longer than the compare limit, the byte budget ran out,
 	// bodies are not compared at all, or the body was not read to the end.
@@ -172,7 +172,6 @@ func (s *Shadower) send(t *task) {
 		shadow = Response{Err: err}
 	} else {
 		shadow.Status = resp.StatusCode
-		shadow.Header = resp.Header
 		shadow.Body, shadow.Truncated = readCapped(resp.Body, s.compareMax)
 		io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 		resp.Body.Close()
