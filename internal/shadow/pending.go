@@ -9,12 +9,13 @@ import (
 // Pending is a mirrored request between Prepare and Submit: its shadow copy is ready and the primary's response is
 // being captured. All its methods are called from the goroutine serving the client request, so it needs no locking.
 type Pending struct {
-	s       *Shadower
-	res     *reservation[*task]
-	req     *http.Request
-	reqSize int64
-	method  string
-	target  string
+	s         *Shadower
+	res       *reservation[*task]
+	req       *http.Request
+	reqSize   int64
+	requestID string
+	method    string
+	target    string
 
 	sent         time.Time
 	primary      Response
@@ -55,7 +56,7 @@ func (p *Pending) Submit() {
 	if p.primary.Err == nil && !p.bodyComplete {
 		p.primary.Truncated = true
 	}
-	t := &task{req: p.req, method: p.method, target: p.target, primary: p.primary}
+	t := &task{req: p.req, requestID: p.requestID, method: p.method, target: p.target, primary: p.primary}
 	p.res.submit(t, p.reqSize+int64(len(p.primary.Body)))
 }
 

@@ -33,10 +33,11 @@ type Response struct {
 
 // Result is one mirrored request together with both responses.
 type Result struct {
-	Method  string
-	Target  string // path and query, as the client sent them
-	Primary Response
-	Shadow  Response
+	RequestID string
+	Method    string
+	Target    string // path and query, as the client sent them
+	Primary   Response
+	Shadow    Response
 }
 
 type Shadower struct {
@@ -57,10 +58,11 @@ type Shadower struct {
 
 // task is one queued shadow request with the primary's outcome.
 type task struct {
-	req     *http.Request
-	method  string
-	target  string
-	primary Response
+	req       *http.Request
+	requestID string
+	method    string
+	target    string
+	primary   Response
 }
 
 // New starts the shadow workers, with an HTTP client of their own. timeouts supplies the dial and TLS handshake
@@ -86,13 +88,13 @@ func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func()
 	return s
 }
 
-// Prepare decides whether r is mirrored and, if so, copies what the shadow needs. It returns nil when r is not
-// mirrored. It is called on the request path before r is proxied, never waits for the shadow, and may replace
+// Prepare decides whether r is mirrored and, if so, copies what the shadow needs; requestID is carried through to
+// the Result. It returns nil when r is not mirrored. It is called on the request path before r is proxied, never waits for the shadow, and may replace
 // r.Body with an equivalent reader.
 //
 // The caller proxies r, reports the primary's response with the Pending's capture methods, and then calls Submit.
 // It must call Cancel if it does not get that far (Cancel after Submit does nothing, so it can be deferred).
-func (s *Shadower) Prepare(r *http.Request) *Pending {
+func (s *Shadower) Prepare(r *http.Request, requestID string) *Pending {
 	// Cheap checks first, so that requests that will not be mirrored are never buffered.
 	if !s.methods.allows(r.Method) {
 		return nil
@@ -136,12 +138,13 @@ func (s *Shadower) Prepare(r *http.Request) *Pending {
 	// and deadline, so the shadow is not cut off when the client is done.
 	ctx := context.WithoutCancel(r.Context())
 	return &Pending{
-		s:       s,
-		res:     res,
-		req:     newRequest(ctx, r, body, s.target),
-		reqSize: int64(len(body)),
-		method:  r.Method,
-		target:  r.URL.RequestURI(),
+		s:         s,
+		res:       res,
+		req:       newRequest(ctx, r, body, s.target),
+		reqSize:   int64(len(body)),
+		requestID: requestID,
+		method:    r.Method,
+		target:    r.URL.RequestURI(),
 	}
 }
 
@@ -167,7 +170,7 @@ func (s *Shadower) send(t *task) {
 	}
 
 	if s.onResult != nil {
-		s.onResult(Result{Method: t.method, Target: t.target, Primary: t.primary, Shadow: shadow})
+		s.onResult(Result{RequestID: t.requestID, Method: t.method, Target: t.target, Primary: t.primary, Shadow: shadow})
 	}
 }
 

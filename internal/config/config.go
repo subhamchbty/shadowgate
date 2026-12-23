@@ -80,6 +80,9 @@ type CompareConfig struct {
 	// IgnoreFields names JSON fields left out of the body comparison, such as timestamps and request IDs that
 	// always differ. See diff.ParsePattern for the syntax.
 	IgnoreFields []string `yaml:"ignore_fields"`
+	// LogValues adds the differing values to mismatch logs. Off by default, because response bodies can hold
+	// personal data; the paths are always logged.
+	LogValues bool `yaml:"log_values"`
 }
 
 // DefaultShadowMethods are the methods mirrored when none are configured. Only safe methods are on by default:

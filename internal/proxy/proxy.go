@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"log"
+	"log/slog"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -22,11 +23,20 @@ type Gateway struct {
 	shadow *shadow.Shadower // nil when no shadow is configured
 }
 
-func New(cfg *config.Config) *Gateway {
-	return newGateway(cfg, rand.IntN, nil)
+// New builds the gateway. Shadow mismatches are logged to log.
+func New(cfg *config.Config, log *slog.Logger) (*Gateway, error) {
+	var onResult func(shadow.Result)
+	if cfg.Shadow != nil {
+		a, err := newAnalyzer(cfg.Shadow.Compare, log)
+		if err != nil {
+			return nil, err
+		}
+		onResult = a.handle
+	}
+	return newGateway(cfg, rand.IntN, onResult), nil
 }
 
-// newGateway builds a Gateway with its random source and the receiver of shadow results replaced, for tests.
+// newGateway builds a Gateway with its random source and the receiver of shadow results given, for tests.
 func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Result)) *Gateway {
 	// 100 idle connections per host, with a total of 200, is enough for two upstreams (primary and canary) at 100 each.
 	// The shadow has a transport of its own, so it never takes connections from this pool.
@@ -89,6 +99,11 @@ func pendingFrom(ctx context.Context) *shadow.Pending {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Set the request ID before anything copies the headers, so that the primary, the shadow and the logs share it.
+	// The header map belongs to this request, so it can be changed in place.
+	id := requestID(r)
+	r.Header.Set(RequestIDHeader, id)
+
 	// Choose the upstream first, so that whether to mirror can depend on it and the proxy uses the same choice.
 	up := g.router.pick()
 	ctx := context.WithValue(r.Context(), upstreamKey, up)
@@ -98,7 +113,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the body before the primary consumes it.
 	var pending *shadow.Pending
 	if g.shadow != nil && up.name == primaryName {
-		pending = g.shadow.Prepare(r)
+		pending = g.shadow.Prepare(r, id)
 	}
 	if pending != nil {
 		ctx = context.WithValue(ctx, pendingKey, pending)

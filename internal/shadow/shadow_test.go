@@ -354,7 +354,7 @@ func TestMirrorCountsTooLarge(t *testing.T) {
 
 // mirror runs a request through Prepare and Submit as the gateway does, without a primary response.
 func mirror(s *Shadower, r *http.Request) {
-	if p := s.Prepare(r); p != nil {
+	if p := s.Prepare(r, ""); p != nil {
 		p.Submit()
 	}
 }

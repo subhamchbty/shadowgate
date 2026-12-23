@@ -3,7 +3,9 @@ package main
 import (
 	"flag"
 	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/subhamchbty/shadowgate/internal/config"
@@ -20,7 +22,14 @@ func main() {
 		log.Fatalf("failed to load config: %v", err)
 	}
 
-	handler := proxy.New(cfg)
+	// Structured logs, so that shadow mismatches can be searched by request ID, path or field.
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
+
+	handler, err := proxy.New(cfg, logger)
+	if err != nil {
+		log.Fatalf("failed to build gateway: %v", err)
+	}
 
 	if cfg.Canary != nil {
 		log.Printf("Starting gateway on %s with primary %s and canary %s (weight %d)", cfg.Listen, cfg.Primary.URL, cfg.Canary.URL.URL, cfg.Canary.Weight)

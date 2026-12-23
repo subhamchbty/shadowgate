@@ -42,7 +42,7 @@ func primaryResponse(body string) *http.Response {
 // proxyThrough does what the gateway does around one proxied request, with the client reading the whole body.
 func proxyThrough(t *testing.T, s *Shadower, primaryBody string) (clientGot string) {
 	t.Helper()
-	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/items?id=7", nil))
+	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/items?id=7", nil), "")
 	if p == nil {
 		t.Fatal("Prepare() = nil, want the request mirrored")
 	}
@@ -144,7 +144,7 @@ func TestCaptureStopsAtByteBudget(t *testing.T) {
 func TestCaptureBodyNotReadToEnd(t *testing.T) {
 	s, results := newCaptureShadower(t, 100, 1<<20, "")
 
-	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil))
+	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), "")
 	resp := primaryResponse("0123456789")
 	p.CaptureResponse(resp)
 	io.ReadFull(resp.Body, make([]byte, 4)) // the client went away after 4 bytes
@@ -160,7 +160,7 @@ func TestCaptureError(t *testing.T) {
 	s, results := newCaptureShadower(t, 100, 1<<20, "")
 	upstreamErr := errors.New("connection refused")
 
-	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil))
+	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), "")
 	p.MarkSent()
 	p.CaptureError(upstreamErr)
 	p.Submit()
@@ -174,17 +174,17 @@ func TestCaptureError(t *testing.T) {
 func TestPendingCancelAndSubmitAreExclusive(t *testing.T) {
 	s, results := newCaptureShadower(t, 100, 1<<20, "")
 
-	p := s.Prepare(httptest.NewRequest(http.MethodPost, "/", strings.NewReader("body")))
+	p := s.Prepare(httptest.NewRequest(http.MethodPost, "/", strings.NewReader("body")), "")
 	if p != nil {
 		t.Fatal("Prepare() of a POST = non-nil, want nil: only GET and HEAD are mirrored by default")
 	}
 
-	p = s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil))
+	p = s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), "")
 	p.Cancel()
 	p.Submit() // does nothing after Cancel
 	p.Cancel() // nor does a second Cancel
 
-	q := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil))
+	q := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), "")
 	q.Submit()
 	q.Cancel() // does nothing after Submit, which is why the gateway can defer it
 	receive(t, results)
