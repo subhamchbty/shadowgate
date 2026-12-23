@@ -60,7 +60,7 @@ func (p *Pending) Submit() {
 		return
 	}
 	p.done = true
-	if p.primary.Err == nil && !p.bodyComplete && !p.primary.Truncated {
+	if p.primary.Err == nil && !p.bodyComplete {
 		p.primary.Truncated = true
 	}
 	t := &task{req: p.req, requestID: p.requestID, method: p.method, target: p.target, primary: p.primary}
