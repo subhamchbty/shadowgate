@@ -27,7 +27,7 @@ import (
 // sends take, and queueSize is only a hard ceiling. Expiry remains as the backstop for a sudden slowdown.
 type pool[T any] struct {
 	jobs      chan job[T]
-	send      func(T)
+	send      func(T) bool // reports whether it did the work, so that a skipped send is not measured
 	workers   int64
 	queueSize int64
 	maxBytes  int64
@@ -96,8 +96,10 @@ type job[T any] struct {
 	enqueued time.Time
 }
 
+// send returns false when it skipped the item without doing the work (the shadow's breaker refused it); such a
+// send is not measured, for the same reason an expired one is not.
 // initialLatency is the send duration assumed until the first send has been measured; 0 means no assumption.
-func newPool[T any](workers, queueSize int, maxBytes int64, maxWait, initialLatency time.Duration, send func(T)) *pool[T] {
+func newPool[T any](workers, queueSize int, maxBytes int64, maxWait, initialLatency time.Duration, send func(T) bool) *pool[T] {
 	p := &pool[T]{
 		jobs:      make(chan job[T], queueSize),
 		send:      send,
@@ -122,8 +124,7 @@ func (p *pool[T]) work() {
 		if start := p.now(); start.Sub(j.enqueued) > p.maxWait {
 			// Not measured: a skipped request takes no time, and counting it would make the shadow look fast.
 			p.expired.Add(1)
-		} else {
-			p.send(j.item)
+		} else if p.send(j.item) {
 			p.observe(p.now().Sub(start))
 		}
 		p.bytes.Add(-j.size)

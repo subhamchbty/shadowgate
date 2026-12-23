@@ -25,7 +25,7 @@ func newCaptureShadower(t *testing.T, compareMax, maxQueued int64, shadowBody st
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Compare.MaxBodyBytes = compareMax
 	cfg.MaxQueuedBytes = maxQueued
-	s := newShadower(cfg, srv.Client(), rand.Float64, func(r Result) { results <- r })
+	s := newShadower(cfg, srv.Client(), rand.Float64, func(r Result) { results <- r }, nil)
 	t.Cleanup(s.Close)
 	return s, results
 }
@@ -198,7 +198,7 @@ func TestPendingCancelAndSubmitAreExclusive(t *testing.T) {
 func TestShadowFailureIsReported(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	results := make(chan Result, 1)
-	s := newShadower(shadowConfig(t, srv.URL), srv.Client(), rand.Float64, func(r Result) { results <- r })
+	s := newShadower(shadowConfig(t, srv.URL), srv.Client(), rand.Float64, func(r Result) { results <- r }, nil)
 	srv.Close()
 
 	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))

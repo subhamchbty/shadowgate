@@ -10,7 +10,7 @@ import (
 
 func TestPoolRunsQueuedRequests(t *testing.T) {
 	var sent atomic.Int32
-	p := newPool(2, 10, 1<<20, time.Minute, 0, func(*http.Request) { sent.Add(1) })
+	p := newPool(2, 10, 1<<20, time.Minute, 0, func(*http.Request) bool { sent.Add(1); return true })
 
 	for range 5 {
 		if !p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
@@ -30,9 +30,10 @@ func TestPoolRunsQueuedRequests(t *testing.T) {
 func TestPoolDropsWhenFull(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
-	p := newPool(1, 1, 1<<20, time.Minute, 0, func(*http.Request) {
+	p := newPool(1, 1, 1<<20, time.Minute, 0, func(*http.Request) bool {
 		started <- struct{}{}
 		<-release
+		return true
 	})
 	defer p.close()
 	defer close(release)
@@ -66,9 +67,10 @@ func TestPoolDropsWhenFull(t *testing.T) {
 
 func TestPoolCloseWaitsForQueuedRequests(t *testing.T) {
 	var sent atomic.Int32
-	p := newPool(1, 10, 1<<20, time.Minute, 0, func(*http.Request) {
+	p := newPool(1, 10, 1<<20, time.Minute, 0, func(*http.Request) bool {
 		time.Sleep(10 * time.Millisecond)
 		sent.Add(1)
+		return true
 	})
 
 	for range 3 {
@@ -82,7 +84,7 @@ func TestPoolCloseWaitsForQueuedRequests(t *testing.T) {
 }
 
 func TestPoolEnqueueAfterClose(t *testing.T) {
-	p := newPool(1, 1, 1<<20, time.Minute, 0, func(*http.Request) {})
+	p := newPool(1, 1, 1<<20, time.Minute, 0, func(*http.Request) bool { return true })
 	p.close()
 	p.close() // a second close is a no-op
 
@@ -97,12 +99,13 @@ func TestPoolEnqueueAfterClose(t *testing.T) {
 func TestPoolDropsOverByteBudget(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
-	p := newPool(1, 10, 10, time.Minute, 0, func(*http.Request) {
+	p := newPool(1, 10, 10, time.Minute, 0, func(*http.Request) bool {
 		select {
 		case started <- struct{}{}: // only the first request is waited for
 		default:
 		}
 		<-release
+		return true
 	})
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 
@@ -153,13 +156,14 @@ func TestPoolSkipsRequestsThatWaitedTooLong(t *testing.T) {
 			started := make(chan struct{}, 1)
 			release := make(chan struct{})
 			var sent []string
-			p := newPool(1, 10, 1<<20, time.Second, 0, func(r *http.Request) {
+			p := newPool(1, 10, 1<<20, time.Second, 0, func(r *http.Request) bool {
 				sent = append(sent, r.URL.Path) // only the single worker touches this
 				select {
 				case started <- struct{}{}:
 				default:
 				}
 				<-release
+				return true
 			})
 			p.now = clock.now // set before the first enqueue, so the worker sees it
 
@@ -195,12 +199,13 @@ func blockedPool(t *testing.T, queueSize int, maxBytes int64) (p *pool[*http.Req
 	t.Helper()
 	started := make(chan struct{}, 1)
 	done := make(chan struct{})
-	p = newPool(1, queueSize, maxBytes, time.Minute, 0, func(*http.Request) {
+	p = newPool(1, queueSize, maxBytes, time.Minute, 0, func(*http.Request) bool {
 		select {
 		case started <- struct{}{}:
 		default:
 		}
 		<-done
+		return true
 	})
 	// The busy request has no body, and once a worker holds it, it no longer takes a queue slot.
 	if !p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
@@ -268,7 +273,7 @@ func TestReservationSubmitGivesBackUnusedBytes(t *testing.T) {
 }
 
 func TestReservationCancelIsNotADrop(t *testing.T) {
-	p := newPool(1, 1, 100, time.Minute, 0, func(*http.Request) {})
+	p := newPool(1, 1, 100, time.Minute, 0, func(*http.Request) bool { return true })
 	defer p.close()
 
 	res, _ := p.reserve(40)
@@ -281,7 +286,7 @@ func TestReservationCancelIsNotADrop(t *testing.T) {
 }
 
 func TestReservationSubmitAfterClose(t *testing.T) {
-	p := newPool(1, 1, 100, time.Minute, 0, func(*http.Request) {})
+	p := newPool(1, 1, 100, time.Minute, 0, func(*http.Request) bool { return true })
 
 	res, ok := p.reserve(40)
 	if !ok {
@@ -313,7 +318,7 @@ func TestPoolAdmitsOnlyUsefulDepth(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newPool(2, 10, 1<<20, 100*time.Millisecond, tc.latency, func(*http.Request) {})
+			p := newPool(2, 10, 1<<20, 100*time.Millisecond, tc.latency, func(*http.Request) bool { return true })
 			defer p.close()
 
 			if got := p.usefulDepth(); got != tc.want {
@@ -326,9 +331,10 @@ func TestPoolAdmitsOnlyUsefulDepth(t *testing.T) {
 func TestEnqueueStopsAtUsefulDepth(t *testing.T) {
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
-	p := newPool(2, 100, 1<<20, 100*time.Millisecond, 50*time.Millisecond, func(*http.Request) {
+	p := newPool(2, 100, 1<<20, 100*time.Millisecond, 50*time.Millisecond, func(*http.Request) bool {
 		started <- struct{}{}
 		<-release
+		return true
 	})
 	defer p.close()
 	defer close(release)
@@ -358,7 +364,7 @@ func TestEnqueueStopsAtUsefulDepth(t *testing.T) {
 }
 
 func TestObserveMovingAverage(t *testing.T) {
-	p := newPool(1, 1, 1<<20, time.Second, 2*time.Second, func(*http.Request) {})
+	p := newPool(1, 1, 1<<20, time.Second, 2*time.Second, func(*http.Request) bool { return true })
 	defer p.close()
 
 	// The first measurement replaces the pessimistic initial estimate outright.

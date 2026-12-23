@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/subhamchbty/shadowgate/internal/diff"
+	"github.com/subhamchbty/shadowgate/internal/resilience"
 	"github.com/subhamchbty/shadowgate/internal/shadow"
 )
 
@@ -30,6 +31,7 @@ type Metrics struct {
 	comparisons    *prometheus.CounterVec
 	mismatches     *prometheus.CounterVec
 	shadowDuration prometheus.Histogram
+	canaryRejected prometheus.Counter
 }
 
 // New creates the metrics and registers them with reg.
@@ -62,8 +64,13 @@ func New(reg prometheus.Registerer) *Metrics {
 			Help:      "Time until the shadow's response headers arrived.",
 			Buckets:   prometheus.DefBuckets,
 		}),
+		canaryRejected: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "canary_breaker_rejected_total",
+			Help:      "Requests drawn for the canary but sent to the primary because the canary's breaker was open or half-open with its probes taken.",
+		}),
 	}
-	reg.MustRegister(m.requests, m.duration, m.comparisons, m.mismatches, m.shadowDuration)
+	reg.MustRegister(m.requests, m.duration, m.comparisons, m.mismatches, m.shadowDuration, m.canaryRejected)
 	return m
 }
 
@@ -74,6 +81,14 @@ func (m *Metrics) ObserveRequest(upstream string, code int, d time.Duration) {
 	}
 	m.requests.WithLabelValues(upstream, strconv.Itoa(code)).Inc()
 	m.duration.WithLabelValues(upstream).Observe(d.Seconds())
+}
+
+// ObserveCanaryRejected records one request sent to the primary because the canary's breaker refused it.
+func (m *Metrics) ObserveCanaryRejected() {
+	if m == nil {
+		return
+	}
+	m.canaryRejected.Inc()
 }
 
 // ObserveComparison records one comparison; shadowLatency is the shadow's time to response headers.
@@ -125,5 +140,18 @@ func RegisterShadow(reg prometheus.Registerer, s *shadow.Shadower) {
 		counter("shadow_too_large_total", "Sampled requests not mirrored because the request body was over the limit.", s.TooLarge, nil),
 		counter("shadow_unreadable_total", "Sampled requests not mirrored because the request body could not be read.", s.Unreadable, nil),
 		counter("shadow_failed_total", "Shadow requests that got no response (connection error or timeout).", s.Failed, nil),
+		counter("shadow_breaker_skipped_total", "Sampled requests not sent to the shadow because its breaker was open or half-open with its probes taken.", s.BreakerSkipped, nil),
 	)
+}
+
+// RegisterBreakerState exposes the state of one upstream's breaker as breaker_state{upstream}: 0 closed,
+// 1 half-open, 2 open. An upstream without a breaker reports 0. state is read on each scrape, so it follows a
+// breaker that a reload replaced.
+func RegisterBreakerState(reg prometheus.Registerer, upstream string, state func() resilience.State) {
+	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Namespace:   namespace,
+		Name:        "breaker_state",
+		Help:        "State of the upstream's circuit breaker: 0 closed, 1 half-open, 2 open. 0 when it has no breaker.",
+		ConstLabels: prometheus.Labels{"upstream": upstream},
+	}, func() float64 { return float64(state()) }))
 }
