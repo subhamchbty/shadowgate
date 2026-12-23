@@ -1,8 +1,11 @@
 # Load test results
 
-Produced by `scripts/loadtest.sh` on an Apple Silicon Mac (Go 1.27.5), with the gateway, the mock upstreams and
-[vegeta](https://github.com/tsenart/vegeta) on the same machine. Every attack sends `GET /api` at a constant 200
-requests per second. The mock primary takes 10ms per request, so 10ms is the floor for every latency below.
+Produced by `GOTOOLCHAIN=go1.26.5 scripts/loadtest.sh` on an Apple Silicon Mac, with the gateway, the mock upstreams
+and [vegeta](https://github.com/tsenart/vegeta) on the same machine. Go 1.26.5 is the version in `go.mod`, CI and
+the Docker image. Leaving `GOTOOLCHAIN` out builds with whatever Go is installed.
+
+Every attack sends `GET /api` at a constant 200 requests per second. The mock primary takes 10ms per request, so
+10ms is the floor for every latency below.
 
 Numbers from other machines will differ. What should hold is how the runs compare with each other.
 
@@ -13,16 +16,20 @@ per request.
 
 | Latency     | No shadow | Shadow at 1s per request |
 |-------------|----------:|-------------------------:|
-| p50         |   10.40ms |                  10.43ms |
-| p90         |   10.59ms |                  10.57ms |
-| p95         |   10.67ms |                  10.67ms |
-| p99         |   11.02ms |                  10.85ms |
-| max         |   14.08ms |                  13.32ms |
+| p50         |   10.63ms |                  10.59ms |
+| p90         |   10.91ms |                  10.75ms |
+| p95         |   11.05ms |                  10.85ms |
+| p99         |   11.30ms |                  11.28ms |
+| max         |   13.92ms |                  24.34ms |
 | Success     |      100% |                     100% |
 
-The two runs are within noise of each other. The shadow can't keep up: 8 workers at 1s each send about 8 requests a
-second against 200 arriving. The gateway doesn't wait for it. It admits only what a worker can reach within
-`max_queue_wait`, and drops the rest without reading their bodies:
+The two runs are within noise of each other up to p99. The single slowest request differs, but one sample in
+2,000 is noise too: it moves between runs, and an earlier run had it the other way round (14.08ms without a shadow,
+13.32ms with one).
+
+The shadow can't keep up: 8 workers at 1s each send about 8 requests a second against 200 arriving. The gateway
+doesn't wait for it. It admits only what a worker can reach within `max_queue_wait`, and drops the rest without
+reading their bodies:
 
 ```
 shadowgate_shadow_dropped_total{reason="queue_depth"} 1891
@@ -36,19 +43,19 @@ The canary gets 20% of traffic and fails 60% of its requests. Its breaker opens 
 outcomes in a 10s window.
 
 ```
-Status Codes  [code:count]  200:1989  500:11
-Success       [ratio]       99.45%
+Status Codes  [code:count]  200:1987  500:13
+Success       [ratio]       99.35%
 ```
 
-Clients saw 11 errors out of 2,000. Without the breaker, about 240 requests would have failed (20% of 2,000 is
-400 canary requests, and 60% of those fail). The breaker opened within the first second. After that, 387 requests
+Clients saw 13 errors out of 2,000. Without the breaker, about 240 requests would have failed (20% of 2,000 is
+400 canary requests, and 60% of those fail). The breaker opened within the first second. After that, 392 requests
 drawn for the canary went to the primary:
 
 ```
 shadowgate_breaker_state{upstream="canary"} 2
-shadowgate_canary_breaker_rejected_total 387
-shadowgate_requests_total{code="200",upstream="primary"} 1979
-shadowgate_requests_total{code="500",upstream="canary"} 11
+shadowgate_canary_breaker_rejected_total 392
+shadowgate_requests_total{code="200",upstream="primary"} 1978
+shadowgate_requests_total{code="500",upstream="canary"} 13
 ```
 
 After `open_for` (5s) it let 5 probes through. The canary was still failing, so one probe failed and the breaker
@@ -57,7 +64,7 @@ opened again:
 ```
 breaker state changed  closed -> open
 breaker state changed  open -> half_open     (5s later)
-breaker state changed  half_open -> open     (12ms later)
+breaker state changed  half_open -> open     (40ms later)
 ```
 
 ## Reloading under load drops nothing
@@ -68,7 +75,7 @@ A 15s attack. After 5s, `kill -HUP` moves the canary's weight from 0 to 50; afte
 Requests      [total]   3000
 Success       [ratio]   100.00%
 Status Codes            200:3000
-Latencies     p99 11.50ms, max 22.53ms
+Latencies     p99 11.47ms, max 13.30ms
 
 shadowgate_requests_total{code="200",upstream="canary"} 1492
 shadowgate_requests_total{code="200",upstream="primary"} 1508
@@ -81,6 +88,7 @@ about half the traffic on each upstream.
 
 ```
 scripts/loadtest.sh                         # all three scenarios, about 50s
+GOTOOLCHAIN=go1.26.5 scripts/loadtest.sh    # with the Go version CI and the image use
 scripts/loadtest.sh shadow                  # or breaker, or reload
 RATE=500 DURATION=20s scripts/loadtest.sh shadow
 ```
