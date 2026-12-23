@@ -230,3 +230,91 @@ func TestMirrorRespectsByteBudget(t *testing.T) {
 		t.Errorf("Dropped() = %d, want 1", d)
 	}
 }
+
+// blockedShadower returns a Shadower with one worker stuck on a request to a shadow that does not answer until
+// release is called. cfg must allow GET, which is what the stuck request uses.
+func blockedShadower(t *testing.T, cfg *config.ShadowConfig) (s *Shadower, release func()) {
+	t.Helper()
+	arrived := make(chan struct{}, 1)
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		<-done
+	}))
+	t.Cleanup(srv.Close)
+
+	u, _ := url.Parse(srv.URL)
+	cfg.URL = config.URL{URL: u}
+	cfg.Workers = 1
+	s = newShadower(cfg, srv.Client(), rand.Float64)
+
+	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	<-arrived
+	return s, func() { close(done) }
+}
+
+func TestMirrorDoesNotReadBodyWhenQueueIsFull(t *testing.T) {
+	cfg := shadowConfig(t, "http://unused")
+	cfg.QueueSize = 1
+	cfg.Methods = []string{"GET", "POST"}
+	s, release := blockedShadower(t, cfg)
+	defer s.Close()
+	defer release()
+
+	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil)) // takes the only queue slot
+
+	body := &countingReader{r: strings.NewReader("payload")}
+	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req.ContentLength = -1
+	origBody := req.Body
+	s.Mirror(req)
+
+	if s.Dropped() != 1 {
+		t.Fatalf("Dropped() = %d, want 1", s.Dropped())
+	}
+	if body.n != 0 {
+		t.Errorf("read %d body bytes for a request that was dropped, want 0", body.n)
+	}
+	if req.Body != origBody {
+		t.Error("r.Body was replaced for a request that was dropped")
+	}
+}
+
+func TestMirrorReservesOnlyWhatTheBodyNeeds(t *testing.T) {
+	cfg := shadowConfig(t, "http://unused")
+	cfg.Methods = []string{"GET", "POST"}
+	cfg.MaxBodyBytes = 100
+	cfg.MaxQueuedBytes = 100
+	s, release := blockedShadower(t, cfg)
+	defer s.Close()
+	defer release()
+
+	// Unknown length: 100 bytes are reserved while reading, and 95 are given back once the body is known.
+	chunked := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345"))
+	chunked.ContentLength = -1
+	s.Mirror(chunked)
+	if got := s.pool.bytes.Load(); got != 5 {
+		t.Errorf("bytes held after a chunked 5-byte body = %d, want 5", got)
+	}
+
+	// Known length: exactly Content-Length is reserved, so a 95-byte body fits next to the 5 bytes held.
+	s.Mirror(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 95))))
+	if got := s.pool.bytes.Load(); got != 100 {
+		t.Errorf("bytes held = %d, want 100", got)
+	}
+	if got := s.Dropped(); got != 0 {
+		t.Errorf("Dropped() = %d, want 0", got)
+	}
+
+	// The budget is used up: an unknown-length body is dropped before it is read.
+	body := &countingReader{r: strings.NewReader("1")}
+	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req.ContentLength = -1
+	s.Mirror(req)
+	if s.Dropped() != 1 || body.n != 0 {
+		t.Errorf("Dropped() = %d, bytes read = %d, want 1 and 0", s.Dropped(), body.n)
+	}
+}

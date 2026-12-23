@@ -188,3 +188,109 @@ func TestPoolSkipsRequestsThatWaitedTooLong(t *testing.T) {
 		})
 	}
 }
+
+// blockedPool returns a pool with one worker that is busy with a request until release is called, so that
+// everything else stays in the queue.
+func blockedPool(t *testing.T, queueSize int, maxBytes int64) (p *pool, release func()) {
+	t.Helper()
+	started := make(chan struct{}, 1)
+	done := make(chan struct{})
+	p = newPool(1, queueSize, maxBytes, time.Minute, func(*http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-done
+	})
+	// The busy request has no body, and once a worker holds it, it no longer takes a queue slot.
+	if !p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
+		t.Fatal("enqueue() of the busy request = false")
+	}
+	<-started
+	return p, func() { close(done) }
+}
+
+func TestReservationHoldsQueueSlot(t *testing.T) {
+	p, release := blockedPool(t, 2, 1<<20)
+	defer p.close()
+	defer release()
+
+	a, ok1 := p.reserve(0)
+	b, ok2 := p.reserve(0)
+	if !ok1 || !ok2 {
+		t.Fatal("reserve() = false while the queue has room")
+	}
+	// Both slots are taken by reservations, although nothing is in the channel yet.
+	if _, ok := p.reserve(0); ok {
+		t.Fatal("reserve() = true with every slot reserved, want false")
+	}
+	if got := p.dropped.Load(); got != 1 {
+		t.Errorf("dropped = %d, want 1", got)
+	}
+
+	a.cancel()
+	c, ok := p.reserve(0)
+	if !ok {
+		t.Fatal("reserve() = false after a cancel freed a slot")
+	}
+
+	// A reservation guarantees room, so submitting never blocks or drops.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if !b.submit(req, 0) || !c.submit(req, 0) {
+		t.Error("submit() = false on a held reservation")
+	}
+}
+
+func TestReservationSubmitGivesBackUnusedBytes(t *testing.T) {
+	p, release := blockedPool(t, 10, 100)
+
+	res, ok := p.reserve(60)
+	if !ok {
+		t.Fatal("reserve(60) = false")
+	}
+	if _, ok := p.reserve(50); ok {
+		t.Error("reserve(50) = true with 60 of 100 bytes reserved, want false")
+	}
+
+	res.submit(httptest.NewRequest(http.MethodPost, "/", nil), 10)
+	if got := p.bytes.Load(); got != 10 {
+		t.Errorf("bytes held after submit = %d, want the 10 actually used", got)
+	}
+	if _, ok := p.reserve(50); !ok {
+		t.Error("reserve(50) = false after submit gave back 50 unused bytes")
+	}
+
+	release()
+	p.close()
+}
+
+func TestReservationCancelIsNotADrop(t *testing.T) {
+	p := newPool(1, 1, 100, time.Minute, func(*http.Request) {})
+	defer p.close()
+
+	res, _ := p.reserve(40)
+	res.cancel()
+
+	if p.bytes.Load() != 0 || p.slots.Load() != 0 || p.dropped.Load() != 0 {
+		t.Errorf("after cancel: bytes = %d, slots = %d, dropped = %d, want all 0",
+			p.bytes.Load(), p.slots.Load(), p.dropped.Load())
+	}
+}
+
+func TestReservationSubmitAfterClose(t *testing.T) {
+	p := newPool(1, 1, 100, time.Minute, func(*http.Request) {})
+
+	res, ok := p.reserve(40)
+	if !ok {
+		t.Fatal("reserve() = false")
+	}
+	p.close()
+
+	if res.submit(httptest.NewRequest(http.MethodGet, "/", nil), 40) {
+		t.Error("submit() after close = true, want false")
+	}
+	if p.bytes.Load() != 0 || p.slots.Load() != 0 || p.dropped.Load() != 1 {
+		t.Errorf("after submit on a closed pool: bytes = %d, slots = %d, dropped = %d, want 0, 0, 1",
+			p.bytes.Load(), p.slots.Load(), p.dropped.Load())
+	}
+}

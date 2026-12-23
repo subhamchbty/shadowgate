@@ -61,8 +61,30 @@ func (s *Shadower) Mirror(r *http.Request) {
 	if s.sampleRate <= 0 || s.randFloat() >= s.sampleRate {
 		return
 	}
-	body, ok := bufferBody(r, s.maxBody)
+
+	// The most body bytes this request can need: none without a body, its Content-Length when the client sent one,
+	// otherwise (a chunked body) the cap.
+	bound := s.maxBody
+	switch {
+	case r.Body == nil || r.Body == http.NoBody:
+		bound = 0
+	case r.ContentLength > s.maxBody:
+		return // announced too large to mirror
+	case r.ContentLength >= 0:
+		bound = r.ContentLength
+	}
+
+	// Claim room in the queue before doing any work. When the shadow is slow and the queue is full, the request is
+	// dropped here, before its body is read, copied and cloned only to be thrown away.
+	res, ok := s.pool.reserve(bound)
 	if !ok {
+		return
+	}
+
+	// Reading at most bound bytes keeps the body within the reservation.
+	body, ok := bufferBody(r, bound)
+	if !ok {
+		res.cancel()
 		return
 	}
 
@@ -70,7 +92,7 @@ func (s *Shadower) Mirror(r *http.Request) {
 	// before the shadow is sent. WithoutCancel keeps the context's values (request ID, trace) but drops its
 	// cancellation and deadline, so the shadow is not cut off when the client is done.
 	ctx := context.WithoutCancel(r.Context())
-	s.pool.enqueue(newRequest(ctx, r, body, s.target), int64(len(body)))
+	res.submit(newRequest(ctx, r, body, s.target), int64(len(body)))
 }
 
 func (s *Shadower) send(req *http.Request) {
@@ -88,7 +110,8 @@ func (s *Shadower) send(req *http.Request) {
 	io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 }
 
-// Dropped reports how many shadow requests were discarded because the queue or its byte budget was full.
+// Dropped reports how many shadow requests were discarded because the queue or its byte budget was full. A dropped
+// request's body was never read for the shadow.
 func (s *Shadower) Dropped() uint64 { return s.pool.dropped.Load() }
 
 // Expired reports how many shadow requests were skipped because they waited in the queue longer than the
