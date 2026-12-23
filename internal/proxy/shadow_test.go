@@ -134,7 +134,11 @@ func TestGatewayCloseLeaksNoGoroutines(t *testing.T) {
 	}
 }
 
-func TestGatewayCloseDrainIsBounded(t *testing.T) {
+// TestGatewayCloseWithHangingShadowIsFast checks that Close returns quickly when the shadow hangs. With a 100ms
+// shadow timeout and a 150ms queue wait, the admission limit lets about one request queue at a time, so the drain
+// is short because almost nothing was queued, not because stale requests were skipped. Skipping stale requests is
+// covered by TestPoolSkipsRequestsThatWaitedTooLong.
+func TestGatewayCloseWithHangingShadowIsFast(t *testing.T) {
 	primary := newFastServer(t)
 	shadowUpstream, _ := newHangingServer(t) // never released: every shadow request runs to its timeout
 
@@ -143,7 +147,6 @@ func TestGatewayCloseDrainIsBounded(t *testing.T) {
 	cfg.Shadow.MaxQueueWait = 150 * time.Millisecond
 	g := newGateway(cfg, func(int) int { return 0 })
 
-	// 20 queued requests on one worker would take 20 × 100ms = 2s to drain without the age limit.
 	const n = 20
 	for range n {
 		get(t, g)
@@ -152,13 +155,12 @@ func TestGatewayCloseDrainIsBounded(t *testing.T) {
 	g.Close()
 	elapsed := time.Since(start)
 
-	// About MaxQueueWait + one timeout; the rest is slack for a slow machine.
+	// About one timeout for the request in flight plus one queued; the rest is slack for a slow machine.
 	if elapsed > time.Second {
-		t.Errorf("Close took %v, want about %v", elapsed, cfg.Shadow.MaxQueueWait+shadowTimeout)
+		t.Errorf("Close took %v, want well under a second", elapsed)
 	}
-	// Most requests never get in: a 100ms shadow and a 150ms wait leave room for one queued request.
 	if sent := n - int(g.shadow.Expired()) - int(g.shadow.Dropped()); sent > 5 {
-		t.Errorf("%d requests were sent to the hanging shadow, want only the few that were fresh", sent)
+		t.Errorf("%d requests were sent to the hanging shadow, want only the few the admission limit let in", sent)
 	}
 }
 
