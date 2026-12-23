@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -268,5 +269,29 @@ func TestGatewayReloadSwitchesUpstream(t *testing.T) {
 	g.Reload(&next)
 	if got := serve(); got != "canary" {
 		t.Errorf("after reload: got %q, want canary", got)
+	}
+}
+
+func TestGatewayReloadReportsRestartOnlyChanges(t *testing.T) {
+	primary := newFakeUpstreamServer(t, "primary")
+	defer primary.Close()
+
+	cfg := &config.Config{
+		Listen:   ":8080",
+		Primary:  config.URL{URL: mustParseURL(t, primary.URL)},
+		Timeouts: config.Timeouts{Dial: time.Second, TLSHandshake: time.Second, ResponseHeader: time.Second, Write: 5 * time.Second},
+	}
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
+	defer g.Close()
+
+	next := *cfg
+	next.Listen = ":8081"
+	next.Timeouts.Dial = 2 * time.Second
+	if got := g.Reload(&next); !slices.Equal(got, []string{"listen", "timeouts"}) {
+		t.Errorf("Reload() = %v, want [listen timeouts]", got)
+	}
+	// Compared with the config the gateway started with, so the warning repeats until the gateway is restarted.
+	if got := g.Reload(&next); !slices.Equal(got, []string{"listen", "timeouts"}) {
+		t.Errorf("second Reload() = %v, want [listen timeouts]", got)
 	}
 }

@@ -26,7 +26,8 @@ type Gateway struct {
 	proxy   *httputil.ReverseProxy
 	shadow  *shadow.Shadower // nil when no shadow is configured
 
-	reloadMu sync.Mutex // serializes Reload
+	reloadMu sync.Mutex     // serializes Reload
+	started  *config.Config // the config the gateway was built with, which holds the settings Reload cannot change
 }
 
 // New builds the gateway. Shadow mismatches are logged to log, and metrics are registered with reg.
@@ -64,6 +65,7 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 
 	g := &Gateway{
 		router:  newRouter(cfg, intN),
+		started: cfg,
 		metrics: m,
 		log:     slog.Default(),
 		proxy: &httputil.ReverseProxy{
@@ -204,10 +206,17 @@ func (g *Gateway) Close() {
 	g.proxy.Transport.(*http.Transport).CloseIdleConnections()
 }
 
-// Reload switches the gateway to cfg, which must already be valid (config.Load validates it). Requests in flight
-// finish with the routes they started with; the next request uses the new ones. Safe to call while serving.
-func (g *Gateway) Reload(cfg *config.Config) {
+// Reload switches the gateway to cfg, which must already be valid (config.Load validates it). It applies what can
+// change while serving (routes, and the shadow's URL, sample percent and methods) and returns the names of the
+// changed settings that need a restart (see config.RestartRequired); those keep their running values. Requests in
+// flight finish with the settings they started with; the next request uses the new ones. Safe to call while
+// serving.
+func (g *Gateway) Reload(cfg *config.Config) (needRestart []string) {
 	g.reloadMu.Lock()
 	defer g.reloadMu.Unlock()
 	g.router.set(cfg)
+	if g.shadow != nil && cfg.Shadow != nil {
+		g.shadow.Update(cfg.Shadow)
+	}
+	return config.RestartRequired(g.started, cfg)
 }

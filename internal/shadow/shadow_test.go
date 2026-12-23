@@ -361,3 +361,41 @@ func mirror(s *Shadower, r *http.Request) {
 		p.Submit()
 	}
 }
+
+func TestUpdateChangesTargetRateAndMethods(t *testing.T) {
+	first, gotFirst := newShadowServer(t)
+	second, gotSecond := newShadowServer(t)
+	cfg := shadowConfig(t, first.URL)
+	s := newShadower(cfg, first.Client(), func() float64 { return 0.5 }, nil)
+	defer s.Close()
+
+	waitOne := func(got <-chan received, name string) {
+		t.Helper()
+		select {
+		case <-got:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s shadow received nothing", name)
+		}
+	}
+
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
+	waitOne(gotFirst, "first")
+
+	next := shadowConfig(t, second.URL)
+	s.Update(next)
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
+	waitOne(gotSecond, "second")
+
+	// A rate the roll is not under, and a method list without GET, both stop mirroring.
+	next.SamplePercent = 40
+	s.Update(next)
+	if p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), ""); p != nil {
+		t.Error("Prepare mirrored a request after the sample percent was lowered below the roll")
+	}
+	next.SamplePercent = 100
+	next.Methods = []string{"POST"}
+	s.Update(next)
+	if p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), ""); p != nil {
+		t.Error("Prepare mirrored a GET after GET was removed from the methods")
+	}
+}

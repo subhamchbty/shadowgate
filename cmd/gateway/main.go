@@ -71,12 +71,13 @@ func main() {
 
 // reloader is the part of the gateway that takes a new config.
 type reloader interface {
-	Reload(*config.Config)
+	Reload(*config.Config) (needRestart []string)
 }
 
 // reloadOnSignal reloads the config at path each time a signal arrives, until sig is closed. A file that cannot be
 // read or is invalid is logged and ignored, and the running config stays in place, so a typo in an edit never
-// takes the gateway down or half-applies.
+// takes the gateway down or half-applies. Changes to settings that need a restart are logged as a warning, so it is
+// clear they did not take effect.
 func reloadOnSignal(sig <-chan os.Signal, path string, g reloader, log *slog.Logger) {
 	for range sig {
 		cfg, err := config.Load(path)
@@ -84,8 +85,11 @@ func reloadOnSignal(sig <-chan os.Signal, path string, g reloader, log *slog.Log
 			log.Error("config reload failed, keeping the running config", slog.String("path", path), slog.String("error", err.Error()))
 			continue
 		}
-		g.Reload(cfg)
+		needRestart := g.Reload(cfg)
 		log.Info("config reloaded", slog.String("path", path))
+		if len(needRestart) > 0 {
+			log.Warn("config changes need a restart to take effect", slog.String("path", path), slog.Any("settings", needRestart))
+		}
 	}
 }
 

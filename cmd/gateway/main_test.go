@@ -49,9 +49,15 @@ func TestMetricsServer(t *testing.T) {
 	}
 }
 
-type fakeReloader struct{ got []*config.Config }
+type fakeReloader struct {
+	got         []*config.Config
+	needRestart []string
+}
 
-func (f *fakeReloader) Reload(cfg *config.Config) { f.got = append(f.got, cfg) }
+func (f *fakeReloader) Reload(cfg *config.Config) []string {
+	f.got = append(f.got, cfg)
+	return f.needRestart
+}
 
 const reloadYAML = `
 listen: ":8080"
@@ -105,5 +111,22 @@ func TestReloadOnSignal(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "config reload failed"); n != 2 {
 		t.Errorf("logged %d reload failures, want 2:\n%s", n, logs.String())
+	}
+}
+
+func TestReloadOnSignalWarnsAboutRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(reloadYAML, 10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	sig := make(chan os.Signal, 1)
+	sig <- syscall.SIGHUP
+	close(sig)
+	reloadOnSignal(sig, path, &fakeReloader{needRestart: []string{"listen", "shadow.workers"}}, slog.New(slog.NewJSONHandler(&logs, nil)))
+
+	if !strings.Contains(logs.String(), `"msg":"config changes need a restart to take effect"`) ||
+		!strings.Contains(logs.String(), `"settings":["listen","shadow.workers"]`) {
+		t.Errorf("want a warning naming the settings that need a restart, got:\n%s", logs.String())
 	}
 }

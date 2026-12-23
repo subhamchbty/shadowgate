@@ -1,3 +1,7 @@
+# Send SIGHUP to reload this file. A file that does not parse or validate is ignored and the running config stays.
+# A reload applies primary, canary (URL and weight, or removing it), and shadow url, sample_percent and methods.
+# Everything else needs a restart and is logged as such: listen, metrics_listen, timeouts, adding or removing the
+# shadow block (set sample_percent to 0 to stop mirroring instead), and the other shadow settings.
 listen: ":8080"
 metrics_listen: ":9090" # /metrics is served here, never on the proxy's listener; leave out to serve no metrics
 primary: "http://localhost:9001"

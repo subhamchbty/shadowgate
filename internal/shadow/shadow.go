@@ -41,12 +41,10 @@ type Result struct {
 }
 
 type Shadower struct {
-	target     *url.URL
-	sampleRate float64
+	route      atomic.Pointer[route] // replaced by Update
 	maxBody    int64
 	compareMax int64
 	timeout    time.Duration
-	methods    methodSet
 	client     *http.Client
 	randFloat  func() float64
 	onResult   func(Result)
@@ -55,6 +53,18 @@ type Shadower struct {
 	failed     atomic.Uint64
 	tooLarge   atomic.Uint64
 	unreadable atomic.Uint64
+}
+
+// route is the part of the config that Update can change while requests are being served: where shadow requests
+// go and which ones are sent. It is never changed after it is stored.
+type route struct {
+	target     *url.URL
+	sampleRate float64 // as a fraction, to compare with rand.Float64 directly
+	methods    methodSet
+}
+
+func newRoute(cfg *config.ShadowConfig) *route {
+	return &route{target: cfg.URL.URL, sampleRate: cfg.SamplePercent / 100, methods: newMethodSet(cfg.AllowedMethods())}
 }
 
 // task is one queued shadow request with the primary's outcome.
@@ -75,16 +85,14 @@ func New(cfg *config.ShadowConfig, timeouts config.Timeouts, onResult func(Resul
 
 func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func() float64, onResult func(Result)) *Shadower {
 	s := &Shadower{
-		target:     cfg.URL.URL,
-		sampleRate: cfg.SamplePercent / 100, // as a fraction, to compare with rand.Float64 directly
 		maxBody:    cfg.MaxBodyBytes,
 		compareMax: cfg.Compare.MaxBodyBytes,
 		timeout:    cfg.Timeout,
-		methods:    newMethodSet(cfg.AllowedMethods()),
 		client:     client,
 		randFloat:  randFloat,
 		onResult:   onResult,
 	}
+	s.route.Store(newRoute(cfg))
 	s.pool = newPool(cfg.Workers, cfg.QueueSize, cfg.MaxQueuedBytes, cfg.MaxQueueWait, cfg.Timeout, s.send)
 	return s
 }
@@ -96,8 +104,11 @@ func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func()
 // The caller proxies r, reports the primary's response with the Pending's capture methods, and then calls Submit.
 // It must call Cancel if it does not get that far (Cancel after Submit does nothing, so it can be deferred).
 func (s *Shadower) Prepare(r *http.Request, requestID string) *Pending {
+	// One load, so that the methods, the rate and the target all come from the same config.
+	rt := s.route.Load()
+
 	// Cheap checks first, so that requests that will not be mirrored are never buffered.
-	if !s.methods.allows(r.Method) {
+	if !rt.methods.allows(r.Method) {
 		return nil
 	}
 	// A protocol upgrade (a WebSocket handshake, for example) is never mirrored. The shadow copy loses its Upgrade
@@ -106,7 +117,7 @@ func (s *Shadower) Prepare(r *http.Request, requestID string) *Pending {
 	if isUpgrade(r.Header) {
 		return nil
 	}
-	if s.sampleRate <= 0 || s.randFloat() >= s.sampleRate {
+	if rt.sampleRate <= 0 || s.randFloat() >= rt.sampleRate {
 		return nil
 	}
 
@@ -149,7 +160,7 @@ func (s *Shadower) Prepare(r *http.Request, requestID string) *Pending {
 	return &Pending{
 		s:         s,
 		res:       res,
-		req:       newRequest(ctx, r, body, s.target),
+		req:       newRequest(ctx, r, body, rt.target),
 		reqSize:   int64(len(body)),
 		requestID: requestID,
 		method:    r.Method,
@@ -217,6 +228,11 @@ func (s *Shadower) TooLarge() uint64 { return s.tooLarge.Load() }
 
 // Failed reports how many shadow requests got no response (connection error or timeout).
 func (s *Shadower) Failed() uint64 { return s.failed.Load() }
+
+// Update switches to the shadow URL, sample percent and methods in cfg. Requests already prepared still go to the
+// old URL. The other settings (workers, queue, byte budget, timeout, body limits) size the pool and the client,
+// so they are fixed when the Shadower is created and Update ignores them.
+func (s *Shadower) Update(cfg *config.ShadowConfig) { s.route.Store(newRoute(cfg)) }
 
 // Close stops accepting shadow requests, waits for queued ones to finish, then closes the idle keep-alive
 // connections, whose read and write goroutines would otherwise outlive the Shadower.
