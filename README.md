@@ -1,6 +1,7 @@
 # shadowgate
 
 [![CI](https://github.com/subhamchbty/shadowgate/actions/workflows/ci.yml/badge.svg)](https://github.com/subhamchbty/shadowgate/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A reverse proxy for releasing new versions of HTTP services safely, with canary routing, traffic shadowing with
 response diffing, and circuit breakers.
@@ -371,3 +372,7 @@ CI runs `gofmt`, `go vet` and `go test -race`, and builds both images, on every 
 
 Issues and pull requests are welcome. Please make sure `gofmt`, `go vet` and `go test -race ./...` pass, and add tests
 for behaviour changes. For a larger change, open an issue first to discuss the approach.
+
+## License
+
+shadowgate is released under the [MIT License](LICENSE).
