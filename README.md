@@ -276,27 +276,38 @@ All metrics are prefixed `shadowgate_`, alongside the standard Go runtime and pr
 
 ## How it works
 
-```
-                                   ┌──────────────────────────────────────────────────────────────┐
-                                   │ gateway                                                      │
-                                   │                                                              │
-  client ──── :8080 ──────────────►│ router ──── weight % ──► canary breaker ── closed ──► canary │
-                                   │    │                          │ open                         │
-                                   │    │                          ▼                              │
-                                   │    └──────── the rest ─────────────────────────────► primary │
-                                   │                                                     │        │
-                                   │   primary-routed requests, sampled:                 │        │
-                                   │   copy the request ──► capture the primary's ◄──────┘        │
-                                   │                        response as it streams                │
-                                   │                              │                               │
-                                   │                              ▼   once the client has its     │
-                                   │                                  response                    │
-                                   │   bounded queue ──► workers ──► shadow breaker ──► shadow    │
-                                   │                       │                                      │
-                                   │                       ▼                                      │
-                                   │                   comparator ──► logs (slog JSON)            │
-                                   │                                  metrics :9090/metrics       │
-                                   └──────────────────────────────────────────────────────────────┘
+```mermaid
+%%{init: {"theme": "neutral"}}%%
+flowchart LR
+    client([client])
+
+    subgraph gateway [shadowgate]
+        router[router]
+        cb{{canary breaker}}
+        copy[copy sampled request<br/>and primary response]
+        queue[shadow queue]
+        workers[workers]
+        sb{{shadow breaker}}
+        cmp[comparator]
+    end
+
+    subgraph upstreams
+        canary([canary])
+        primary([primary])
+        shadow([shadow])
+    end
+
+    obs[logs and metrics]
+
+    client --> router
+    router -->|weight %| cb
+    router -->|the rest| copy
+    cb -->|open| copy
+    cb -->|closed| canary
+    copy --> primary
+    copy --> queue --> workers
+    workers --> sb --> shadow
+    workers --> cmp --> obs
 ```
 
 1. The router picks the upstream from an immutable snapshot of the routes. A request drawn for the canary goes to
