@@ -185,6 +185,7 @@ func TestGatewayMirrorsToShadow(t *testing.T) {
 			Workers:        1,
 			QueueSize:      10,
 			MaxQueuedBytes: 1 << 20,
+			MaxQueueWait:   time.Second,
 		},
 		Timeouts: config.Timeouts{
 			Dial:           2 * time.Second,

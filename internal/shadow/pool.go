@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // pool runs shadow requests on a fixed number of workers fed by a bounded queue.
@@ -13,10 +14,16 @@ import (
 // is bounded twice: by count (queue size) and by the total body bytes held by queued and in-flight requests
 // (maxBytes). Without the byte limit the worst case would be queue size × max body size. A request that would go
 // over either limit is dropped and counted.
+//
+// A queued request is also bounded in age: one that has waited longer than maxWait is skipped instead of sent.
+// It would be stale for comparison, and without the limit a queue of a slow shadow could hold work for
+// queue size / workers × shadow timeout, which is also how long close would take to drain it.
 type pool struct {
 	jobs     chan job
 	send     func(*http.Request)
 	maxBytes int64
+	maxWait  time.Duration
+	now      func() time.Time // replaced in tests
 	wg       sync.WaitGroup
 
 	mu     sync.RWMutex // guards closed, so that enqueue never sends on a closed channel
@@ -24,18 +31,22 @@ type pool struct {
 
 	bytes   atomic.Int64 // body bytes held by queued and in-flight jobs
 	dropped atomic.Uint64
+	expired atomic.Uint64
 }
 
 type job struct {
-	req  *http.Request
-	size int64 // body bytes the job holds until it is done
+	req      *http.Request
+	size     int64 // body bytes the job holds until it is done
+	enqueued time.Time
 }
 
-func newPool(workers, queueSize int, maxBytes int64, send func(*http.Request)) *pool {
+func newPool(workers, queueSize int, maxBytes int64, maxWait time.Duration, send func(*http.Request)) *pool {
 	p := &pool{
 		jobs:     make(chan job, queueSize),
 		send:     send,
 		maxBytes: maxBytes,
+		maxWait:  maxWait,
+		now:      time.Now,
 	}
 	p.wg.Add(workers)
 	for range workers {
@@ -47,7 +58,11 @@ func newPool(workers, queueSize int, maxBytes int64, send func(*http.Request)) *
 func (p *pool) work() {
 	defer p.wg.Done()
 	for j := range p.jobs {
-		p.send(j.req)
+		if p.now().Sub(j.enqueued) > p.maxWait {
+			p.expired.Add(1)
+		} else {
+			p.send(j.req)
+		}
 		p.bytes.Add(-j.size)
 	}
 }
@@ -70,7 +85,7 @@ func (p *pool) enqueue(req *http.Request, size int64) bool {
 		return false
 	}
 	select {
-	case p.jobs <- job{req: req, size: size}:
+	case p.jobs <- job{req: req, size: size, enqueued: p.now()}:
 		return true
 	default:
 		p.bytes.Add(-size)
@@ -79,7 +94,8 @@ func (p *pool) enqueue(req *http.Request, size int64) bool {
 	}
 }
 
-// close stops accepting requests and waits for the workers to finish the ones already queued.
+// close stops accepting requests and waits for the workers to finish the ones already queued. Because a request
+// older than maxWait is skipped, close returns within about maxWait plus the time of one send.
 func (p *pool) close() {
 	p.mu.Lock()
 	if p.closed {

@@ -60,8 +60,11 @@ type ShadowConfig struct {
 	QueueSize    int           `yaml:"queue_size"`     // shadow requests waiting for a worker; more are dropped
 	// MaxQueuedBytes caps the body bytes held by shadow requests that are queued or being sent; more are dropped.
 	// Without it the worst case is QueueSize × MaxBodyBytes.
-	MaxQueuedBytes int64    `yaml:"max_queued_bytes"`
-	Methods        []string `yaml:"methods"` // methods that may be mirrored; defaults to DefaultShadowMethods
+	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
+	// MaxQueueWait is how long a shadow request may wait for a worker before it is skipped as stale.
+	// It also bounds how long shutdown spends draining the queue.
+	MaxQueueWait time.Duration `yaml:"max_queue_wait"`
+	Methods      []string      `yaml:"methods"` // methods that may be mirrored; defaults to DefaultShadowMethods
 }
 
 // DefaultShadowMethods are the methods mirrored when none are configured. Only safe methods are on by default:
@@ -163,6 +166,9 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	} else if s.MaxQueuedBytes < s.MaxBodyBytes {
 		// The largest body that may be mirrored would never fit in the queue.
 		errs = append(errs, fmt.Errorf("shadow max queued bytes (%d) must be at least max body bytes (%d)", s.MaxQueuedBytes, s.MaxBodyBytes))
+	}
+	if s.MaxQueueWait <= 0 {
+		errs = append(errs, errors.New("shadow max queue wait must be greater than 0"))
 	}
 	if s.Workers <= 0 {
 		errs = append(errs, fmt.Errorf("shadow workers must be greater than 0, got %d", s.Workers))

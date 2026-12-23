@@ -11,6 +11,7 @@ shadow:
   workers: 8
   queue_size: 1000
   max_queued_bytes: 67108864 # 64 MiB across all queued shadow bodies, instead of up to queue_size × max_body_bytes
+  max_queue_wait: 500ms      # skip requests that waited longer; also bounds the shutdown drain
 timeouts:
   dial: 2s
   tls_handshake: 2s

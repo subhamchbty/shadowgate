@@ -49,6 +49,7 @@ func shadowedConfig(t *testing.T, primaryURL, shadowURL string, shadowTimeout ti
 			Workers:        workers,
 			QueueSize:      queue,
 			MaxQueuedBytes: 1 << 20,
+			MaxQueueWait:   5 * time.Second,
 		},
 		Timeouts: config.Timeouts{
 			Dial:           2 * time.Second,
@@ -130,5 +131,35 @@ func TestGatewayCloseLeaksNoGoroutines(t *testing.T) {
 			t.Fatalf("goroutines: %d before, %d after Close\n%s", before, runtime.NumGoroutine(), buf[:runtime.Stack(buf, true)])
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestGatewayCloseDrainIsBounded(t *testing.T) {
+	primary := newFastServer(t)
+	shadowUpstream, _ := newHangingServer(t) // never released: every shadow request runs to its timeout
+
+	const shadowTimeout = 100 * time.Millisecond
+	cfg := shadowedConfig(t, primary.URL, shadowUpstream.URL, shadowTimeout, 1, 100)
+	cfg.Shadow.MaxQueueWait = 150 * time.Millisecond
+	g := newGateway(cfg, func(int) int { return 0 })
+
+	// 20 queued requests on one worker would take 20 × 100ms = 2s to drain without the age limit.
+	const n = 20
+	for range n {
+		get(t, g)
+	}
+	start := time.Now()
+	g.Close()
+	elapsed := time.Since(start)
+
+	// About MaxQueueWait + one timeout; the rest is slack for a slow machine.
+	if elapsed > time.Second {
+		t.Errorf("Close took %v, want about %v", elapsed, cfg.Shadow.MaxQueueWait+shadowTimeout)
+	}
+	if got := g.shadow.Expired(); got == 0 {
+		t.Error("Expired() = 0, want stale requests skipped during the drain")
+	}
+	if sent := n - int(g.shadow.Expired()) - int(g.shadow.Dropped()); sent > 5 {
+		t.Errorf("%d requests were sent to the hanging shadow, want only the few that were fresh", sent)
 	}
 }

@@ -47,7 +47,7 @@ func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func()
 		client:     client,
 		randFloat:  randFloat,
 	}
-	s.pool = newPool(cfg.Workers, cfg.QueueSize, cfg.MaxQueuedBytes, s.send)
+	s.pool = newPool(cfg.Workers, cfg.QueueSize, cfg.MaxQueuedBytes, cfg.MaxQueueWait, s.send)
 	return s
 }
 
@@ -90,6 +90,10 @@ func (s *Shadower) send(req *http.Request) {
 
 // Dropped reports how many shadow requests were discarded because the queue or its byte budget was full.
 func (s *Shadower) Dropped() uint64 { return s.pool.dropped.Load() }
+
+// Expired reports how many shadow requests were skipped because they waited in the queue longer than the
+// configured maximum.
+func (s *Shadower) Expired() uint64 { return s.pool.expired.Load() }
 
 // Failed reports how many shadow requests got no response (connection error or timeout).
 func (s *Shadower) Failed() uint64 { return s.failed.Load() }

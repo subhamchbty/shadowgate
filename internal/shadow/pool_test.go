@@ -10,7 +10,7 @@ import (
 
 func TestPoolRunsQueuedRequests(t *testing.T) {
 	var sent atomic.Int32
-	p := newPool(2, 10, 1<<20, func(*http.Request) { sent.Add(1) })
+	p := newPool(2, 10, 1<<20, time.Minute, func(*http.Request) { sent.Add(1) })
 
 	for range 5 {
 		if !p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
@@ -30,7 +30,7 @@ func TestPoolRunsQueuedRequests(t *testing.T) {
 func TestPoolDropsWhenFull(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
-	p := newPool(1, 1, 1<<20, func(*http.Request) {
+	p := newPool(1, 1, 1<<20, time.Minute, func(*http.Request) {
 		started <- struct{}{}
 		<-release
 	})
@@ -66,7 +66,7 @@ func TestPoolDropsWhenFull(t *testing.T) {
 
 func TestPoolCloseWaitsForQueuedRequests(t *testing.T) {
 	var sent atomic.Int32
-	p := newPool(1, 10, 1<<20, func(*http.Request) {
+	p := newPool(1, 10, 1<<20, time.Minute, func(*http.Request) {
 		time.Sleep(10 * time.Millisecond)
 		sent.Add(1)
 	})
@@ -82,7 +82,7 @@ func TestPoolCloseWaitsForQueuedRequests(t *testing.T) {
 }
 
 func TestPoolEnqueueAfterClose(t *testing.T) {
-	p := newPool(1, 1, 1<<20, func(*http.Request) {})
+	p := newPool(1, 1, 1<<20, time.Minute, func(*http.Request) {})
 	p.close()
 	p.close() // a second close is a no-op
 
@@ -97,7 +97,7 @@ func TestPoolEnqueueAfterClose(t *testing.T) {
 func TestPoolDropsOverByteBudget(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
-	p := newPool(1, 10, 10, func(*http.Request) {
+	p := newPool(1, 10, 10, time.Minute, func(*http.Request) {
 		select {
 		case started <- struct{}{}: // only the first request is waited for
 		default:
@@ -128,5 +128,63 @@ func TestPoolDropsOverByteBudget(t *testing.T) {
 	p.close()
 	if got := p.bytes.Load(); got != 0 {
 		t.Errorf("bytes held after all requests finished = %d, want 0", got)
+	}
+}
+
+// fakeClock is safe to read from the workers while the test moves it.
+type fakeClock struct{ ns atomic.Int64 }
+
+func (c *fakeClock) now() time.Time          { return time.Unix(0, c.ns.Load()) }
+func (c *fakeClock) advance(d time.Duration) { c.ns.Add(int64(d)) }
+
+func TestPoolSkipsRequestsThatWaitedTooLong(t *testing.T) {
+	cases := []struct {
+		name     string
+		waited   time.Duration
+		wantSent bool
+	}{
+		{name: "waited exactly the limit", waited: time.Second, wantSent: true},
+		{name: "waited past the limit", waited: time.Second + 1, wantSent: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := &fakeClock{}
+			started := make(chan struct{}, 1)
+			release := make(chan struct{})
+			var sent []string
+			p := newPool(1, 10, 1<<20, time.Second, func(r *http.Request) {
+				sent = append(sent, r.URL.Path) // only the single worker touches this
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-release
+			})
+			p.now = clock.now // set before the first enqueue, so the worker sees it
+
+			// The first request occupies the only worker; the second waits in the queue while the clock moves.
+			p.enqueue(httptest.NewRequest(http.MethodGet, "/first", nil), 0)
+			<-started
+			p.enqueue(httptest.NewRequest(http.MethodGet, "/second", nil), 4)
+			clock.advance(tc.waited)
+			close(release)
+			p.close()
+
+			gotSent := len(sent) == 2
+			if gotSent != tc.wantSent {
+				t.Errorf("sent %v, want second request sent = %v", sent, tc.wantSent)
+			}
+			wantExpired := uint64(0)
+			if !tc.wantSent {
+				wantExpired = 1
+			}
+			if got := p.expired.Load(); got != wantExpired {
+				t.Errorf("expired = %d, want %d", got, wantExpired)
+			}
+			if got := p.bytes.Load(); got != 0 {
+				t.Errorf("bytes held = %d, want 0: a skipped request must give its budget back", got)
+			}
+		})
 	}
 }
