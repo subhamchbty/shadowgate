@@ -4,7 +4,6 @@
 .dockerignore
 Dockerfile
 docker-compose.yml
-TASKS.md
 *.md
 bin/
 *.test
