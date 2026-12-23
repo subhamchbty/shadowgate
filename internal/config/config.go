@@ -86,6 +86,50 @@ type CompareConfig struct {
 	LogValues bool `yaml:"log_values"`
 }
 
+// BreakerConfig configures the circuit breaker of one upstream (see resilience.Breaker). It opens when, over the
+// last Window, at least MinRequests requests were seen and any configured limit was crossed: the share of failures
+// (connection errors and 5xx) reached ErrorPercent, or the p95 or p99 latency to response headers went over its
+// limit. A limit left at 0 is not checked, but at least one must be set.
+type BreakerConfig struct {
+	Window       time.Duration `yaml:"window"`        // how far back outcomes are counted
+	MinRequests  int           `yaml:"min_requests"`  // fewer outcomes than this in the window never open the breaker
+	ErrorPercent float64       `yaml:"error_percent"` // 0 to 100
+	P95Latency   time.Duration `yaml:"p95_latency"`
+	P99Latency   time.Duration `yaml:"p99_latency"`
+	// OpenFor is how long the breaker stays open before it lets probes through.
+	OpenFor time.Duration `yaml:"open_for"`
+	// HalfOpenProbes is how many probes must all succeed to close the breaker. A probe fails if it errors or takes
+	// longer than the larger of the two latency limits.
+	HalfOpenProbes int `yaml:"half_open_probes"`
+}
+
+func (b *BreakerConfig) validate(name string) []error {
+	var errs []error
+	// 10 buckets of at least 1ms each.
+	if b.Window < 10*time.Millisecond {
+		errs = append(errs, fmt.Errorf("%s breaker window must be at least 10ms, got %s", name, b.Window))
+	}
+	if b.MinRequests < 1 {
+		errs = append(errs, fmt.Errorf("%s breaker min requests must be at least 1, got %d", name, b.MinRequests))
+	}
+	if !(b.ErrorPercent >= 0 && b.ErrorPercent <= 100) {
+		errs = append(errs, fmt.Errorf("%s breaker error percent must be between 0 and 100, got %v", name, b.ErrorPercent))
+	}
+	if b.P95Latency < 0 || b.P99Latency < 0 {
+		errs = append(errs, fmt.Errorf("%s breaker latency limits must not be negative", name))
+	}
+	if b.ErrorPercent == 0 && b.P95Latency <= 0 && b.P99Latency <= 0 {
+		errs = append(errs, fmt.Errorf("%s breaker needs at least one of error_percent, p95_latency or p99_latency", name))
+	}
+	if b.OpenFor <= 0 {
+		errs = append(errs, fmt.Errorf("%s breaker open for must be greater than 0", name))
+	}
+	if b.HalfOpenProbes < 1 {
+		errs = append(errs, fmt.Errorf("%s breaker half open probes must be at least 1, got %d", name, b.HalfOpenProbes))
+	}
+	return errs
+}
+
 // DefaultShadowMethods are the methods mirrored when none are configured. Only safe methods are on by default:
 // mirroring a POST would run its side effect (a payment, an email) a second time on the shadow.
 var DefaultShadowMethods = []string{"GET", "HEAD"}
