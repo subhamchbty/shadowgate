@@ -1,4 +1,9 @@
-# weir
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img alt="weir" src="docs/assets/logo-light.svg" height="96">
+  </picture>
+</h1>
 
 [![CI](https://github.com/subhamchbty/weir/actions/workflows/ci.yml/badge.svg)](https://github.com/subhamchbty/weir/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

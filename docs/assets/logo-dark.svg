@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 368 128" width="368" height="128" role="img" aria-label="weir">
+  <path d="M8 64H29A14 14 0 0 1 41.69 72.08L47.34 84.2A62 62 0 0 0 103.53 120H8Z" fill="#E6EDF3"/>
+  <path d="M8 47H29A31 31 0 0 1 57.1 64.9L62.75 77.02A45 45 0 0 0 103.53 103H120" fill="none" stroke="#1C7ED6" stroke-width="22"/>
+  <path d="M8 25H29A53 53 0 0 1 77.03 55.6L82.69 67.72A23 23 0 0 0 103.53 81H120" fill="none" stroke="#F5B301" stroke-width="10"/>
+  <path d="M8 11H29A67 67 0 0 1 89.72 49.68L95.37 61.8A9 9 0 0 0 103.53 67H120" fill="none" stroke="#94A6B8" stroke-width="6"/>
+  <g transform="translate(144 50)">
+  <path d="M0 0H14L25 39L36 0H48L59 39L70 0H84L66 58H52L42 23L32 58H18Z" fill="#E6EDF3"/>
+  <g fill="none" stroke="#E6EDF3" stroke-width="13">
+    <path d="M94.5 29H141.5A23.5 23.5 0 1 0 134.5 45.5"/>
+    <path d="M164.5 0V58M190.5 58V0M190.5 30C190.5 14 199 6 215 6.5"/>
+  </g>
+  <circle cx="164.5" cy="-17" r="8.5" fill="#E6EDF3"/>
+  </g>
+</svg>
