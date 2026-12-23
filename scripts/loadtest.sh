@@ -38,7 +38,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM # exit through the EXIT trap on Ctrl-C or kill, too
 
 echo "Building the gateway, the mock and vegeta ${VEGETA_VERSION}..."
-go build -o "$work/gateway" ./cmd/gateway
+go build -o "$work/weir" ./cmd/weir
 go build -o "$work/mock" ./mock/upstream
 GOBIN="$work" go install "github.com/tsenart/vegeta/v12@${VEGETA_VERSION}"
 vegeta="$work/vegeta"
@@ -74,7 +74,7 @@ EOF
 }
 
 start_gateway() {
-	"$work/gateway" -config "$work/config.yaml" >"$work/gateway.log" 2>&1 &
+	"$work/weir" -config "$work/config.yaml" >"$work/gateway.log" 2>&1 &
 	gateway_pid=$!
 	for _ in $(seq 50); do
 		curl -sf -o /dev/null http://127.0.0.1:19090/metrics && return

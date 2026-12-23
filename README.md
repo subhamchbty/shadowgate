@@ -89,29 +89,37 @@ Within seconds the canary's breaker opens and its traffic moves to the primary. 
 
 ## Installation
 
-weir requires Go 1.26 or later to build.
+Download a binary for Linux, macOS or Windows from the [latest release](https://github.com/subhamchbty/weir/releases/latest),
+or pull the container image (linux/amd64 and linux/arm64):
 
 ```sh
-go install github.com/subhamchbty/weir/cmd/gateway@latest
+docker pull ghcr.io/subhamchbty/weir
 ```
 
-This installs a binary named `gateway`. To build the container images from source:
+To build from source, with Go 1.26 or later:
 
 ```sh
-docker build --target gateway -t weir .
+go install github.com/subhamchbty/weir/cmd/weir@latest
+```
+
+To build the container images from source:
+
+```sh
+docker build --target weir -t weir .
 docker build --target mock -t weir-mock .   # the mock upstream used in the examples
 ```
 
 ## Usage
 
 ```sh
-gateway -config /path/to/config.yaml
+weir -config /path/to/config.yaml
 ```
 
 | Flag               | Description                                                                                  |
 |--------------------|----------------------------------------------------------------------------------------------|
 | `-config PATH`     | Config file. Default `config.yaml`.                                                          |
 | `-healthcheck URL` | Instead of serving, GET the URL and exit 0 on a 200 and 1 otherwise. For container health checks in images without curl, typically against `/readyz`. |
+| `-version`         | Print the version and exit.                                                                  |
 
 | Signal              | Effect                                                     |
 |---------------------|------------------------------------------------------------|
@@ -237,7 +245,7 @@ in place. Otherwise the settings marked "yes" above take effect for the next req
 with the config they started with. Changes to restart-only settings are logged as a warning naming them.
 
 ```sh
-kill -HUP "$(pidof gateway)"
+kill -HUP "$(pidof weir)"
 docker compose kill -s HUP gateway
 ```
 
@@ -264,7 +272,7 @@ curl, use the binary itself:
 
 ```yaml
 healthcheck:
-  test: ["CMD", "/gateway", "-healthcheck", "http://127.0.0.1:9090/readyz"]
+  test: ["CMD", "/weir", "-healthcheck", "http://127.0.0.1:9090/readyz"]
 ```
 
 ### Logs
@@ -399,7 +407,7 @@ On Windows, run `scripts/loadtest.sh` inside WSL: it is a Bash script and reload
 
 | Path                  | Contents                                                                        |
 |-----------------------|---------------------------------------------------------------------------------|
-| `cmd/gateway`         | The binary: config loading, servers, reload and shutdown.                       |
+| `cmd/weir`            | The binary: config loading, servers, reload and shutdown.                       |
 | `internal/proxy`      | Routing, the reverse proxy, request IDs, response capture and result analysis.  |
 | `internal/shadow`     | Request copying, the bounded worker pool and sending to the shadow.            |
 | `internal/diff`       | The JSON comparator and ignore patterns.                                        |

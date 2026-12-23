@@ -1,6 +1,7 @@
 # Built binaries
 /bin/
-/gateway
+/weir
+/dist/
 /upstream
 *.exe
 *.test
