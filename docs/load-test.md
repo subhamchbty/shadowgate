@@ -37,6 +37,11 @@ shadowgate_shadow_expired_total 26
 shadowgate_shadow_duration_seconds_count 72
 ```
 
+These counts come out the same on every run, unlike the latencies. The shadow takes exactly 1s and requests arrive
+at a constant rate, so the outcome is set by the clock. The 8 workers finish 72 sends. Admission allows
+workers × `max_queue_wait` / latency = 4 waiting at a time, which lets 109 requests in: 72 sent, 26 expired in the
+queue, and 11 still queued or in flight when the metrics were read. The other 1,891 are dropped.
+
 ## The breaker takes a failing canary out
 
 The canary gets 20% of traffic and fails 60% of its requests. Its breaker opens at a 50% error rate once it has 20
