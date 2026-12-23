@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="weir">
+  <path d="M8 64H29A14 14 0 0 1 41.69 72.08L47.34 84.2A62 62 0 0 0 103.53 120H8Z" fill="#17324D"/>
+  <path d="M8 47H29A31 31 0 0 1 57.1 64.9L62.75 77.02A45 45 0 0 0 103.53 103H120" fill="none" stroke="#1C7ED6" stroke-width="22"/>
+  <path d="M8 25H29A53 53 0 0 1 77.03 55.6L82.69 67.72A23 23 0 0 0 103.53 81H120" fill="none" stroke="#F5B301" stroke-width="10"/>
+  <path d="M8 11H29A67 67 0 0 1 89.72 49.68L95.37 61.8A9 9 0 0 0 103.53 67H120" fill="none" stroke="#94A6B8" stroke-width="6"/>
+</svg>
