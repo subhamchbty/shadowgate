@@ -23,14 +23,19 @@ VEGETA_VERSION=v12.13.0
 
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
-pids=()
+pids=()        # mocks
+gateway_pid=   # the gateway, while one is running
 
+# cleanup stops everything this script started, however it exits (an error under set -e, or Ctrl-C), so that a
+# failed run does not leave a gateway or mock holding the ports and break the next one.
 cleanup() {
+	if [ -n "$gateway_pid" ]; then kill "$gateway_pid" 2>/dev/null || true; fi
 	for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
 	wait 2>/dev/null || true
 	rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM # exit through the EXIT trap on Ctrl-C or kill, too
 
 echo "Building the gateway, the mock and vegeta ${VEGETA_VERSION}..."
 go build -o "$work/gateway" ./cmd/gateway
@@ -68,7 +73,6 @@ timeouts:
 EOF
 }
 
-gateway_pid=
 start_gateway() {
 	"$work/gateway" -config "$work/config.yaml" >"$work/gateway.log" 2>&1 &
 	gateway_pid=$!
@@ -84,6 +88,7 @@ start_gateway() {
 stop_gateway() {
 	kill -TERM "$gateway_pid"
 	wait "$gateway_pid" || true
+	gateway_pid=
 }
 
 # attack [DURATION] sends GET /api at RATE for DURATION and prints vegeta's report.
