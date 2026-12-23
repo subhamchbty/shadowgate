@@ -20,7 +20,7 @@ func newTestAnalyzer(t *testing.T, cfg config.CompareConfig) (*analyzer, *bytes.
 	t.Helper()
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	a, err := newAnalyzer(cfg, log)
+	a, err := newAnalyzer(cfg, log, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestGatewayRequestIDReachesEveryone(t *testing.T) {
 			defer shadowUpstream.Close()
 
 			results := make(chan shadow.Result, 1)
-			g := newGateway(captureConfig(t, primary.URL, shadowUpstream.URL), func(int) int { return 0 }, func(r shadow.Result) { results <- r })
+			g := newGateway(captureConfig(t, primary.URL, shadowUpstream.URL), func(int) int { return 0 }, func(r shadow.Result) { results <- r }, nil)
 
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tc.clientID != "" {

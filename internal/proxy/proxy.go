@@ -11,33 +11,43 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/subhamchbty/shadowgate/internal/config"
+	"github.com/subhamchbty/shadowgate/internal/metrics"
 	"github.com/subhamchbty/shadowgate/internal/shadow"
 )
 
 // Gateway proxies each request to the primary or the canary and, when a shadow is configured, mirrors requests that
 // go to the primary to the shadow in the background, with the primary's response kept for comparison.
 type Gateway struct {
-	router *router
-	proxy  *httputil.ReverseProxy
-	shadow *shadow.Shadower // nil when no shadow is configured
+	router  *router
+	metrics *metrics.Metrics // nil records nothing
+	proxy   *httputil.ReverseProxy
+	shadow  *shadow.Shadower // nil when no shadow is configured
 }
 
-// New builds the gateway. Shadow mismatches are logged to log.
-func New(cfg *config.Config, log *slog.Logger) (*Gateway, error) {
+// New builds the gateway. Shadow mismatches are logged to log, and metrics are registered with reg.
+func New(cfg *config.Config, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
+	m := metrics.New(reg)
 	var onResult func(shadow.Result)
 	if cfg.Shadow != nil {
-		a, err := newAnalyzer(cfg.Shadow.Compare, log)
+		a, err := newAnalyzer(cfg.Shadow.Compare, log, m)
 		if err != nil {
 			return nil, err
 		}
 		onResult = a.handle
 	}
-	return newGateway(cfg, rand.IntN, onResult), nil
+	g := newGateway(cfg, rand.IntN, onResult, m)
+	if g.shadow != nil {
+		metrics.RegisterShadow(reg, g.shadow)
+	}
+	return g, nil
 }
 
-// newGateway builds a Gateway with its random source and the receiver of shadow results given, for tests.
-func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Result)) *Gateway {
+// newGateway builds a Gateway with its random source, the receiver of shadow results and the metrics given, for
+// tests; m may be nil.
+func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Result), m *metrics.Metrics) *Gateway {
 	// 100 idle connections per host, with a total of 200, is enough for two upstreams (primary and canary) at 100 each.
 	// The shadow has a transport of its own, so it never takes connections from this pool.
 	transport := &http.Transport{
@@ -50,7 +60,8 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 	}
 
 	g := &Gateway{
-		router: &router{cfg: cfg, intN: intN},
+		router:  &router{cfg: cfg, intN: intN},
+		metrics: m,
 		proxy: &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(upstreamFrom(pr.In.Context()).url)
@@ -99,6 +110,10 @@ func pendingFrom(ctx context.Context) *shadow.Pending {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	rec := &statusRecorder{ResponseWriter: w}
+	w = rec
+
 	// Set the request ID before anything copies the headers, so that the primary, the shadow and the logs share it.
 	// The header map belongs to this request, so it can be changed in place.
 	id := requestID(r)
@@ -121,11 +136,44 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
+	g.metrics.ObserveRequest(up.name, rec.status(), time.Since(start))
 
 	if pending != nil {
 		// The primary's response has been written, so the shadow request can go with its outcome.
 		pending.Submit()
 	}
+}
+
+// statusRecorder remembers the status code written to the client. Unwrap lets http.ResponseController, which the
+// reverse proxy uses to flush and to take over upgraded connections, reach the real writer.
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	// Informational responses (1xx) can come before the real one; only the first final status counts, except a
+	// 101 switch, which is final.
+	if s.code == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
+		s.code = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.code == 0 {
+		s.code = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func (s *statusRecorder) status() int {
+	if s.code == 0 {
+		return http.StatusOK // nothing written: net/http sends 200 when the handler returns
+	}
+	return s.code
 }
 
 // Close stops the shadow workers after they finish the shadow requests already queued, and closes idle upstream

@@ -9,6 +9,7 @@ import (
 
 	"github.com/subhamchbty/shadowgate/internal/config"
 	"github.com/subhamchbty/shadowgate/internal/diff"
+	"github.com/subhamchbty/shadowgate/internal/metrics"
 	"github.com/subhamchbty/shadowgate/internal/shadow"
 )
 
@@ -44,21 +45,23 @@ const maxLoggedValue = 200
 // analyzer compares each shadow result with its primary response and logs the mismatches.
 type analyzer struct {
 	cmp       *diff.Comparator
+	metrics   *metrics.Metrics
 	log       *slog.Logger
 	logValues bool
 }
 
-func newAnalyzer(cfg config.CompareConfig, log *slog.Logger) (*analyzer, error) {
+func newAnalyzer(cfg config.CompareConfig, log *slog.Logger, m *metrics.Metrics) (*analyzer, error) {
 	cmp, err := diff.New(cfg.IgnoreFields)
 	if err != nil {
 		return nil, err
 	}
-	return &analyzer{cmp: cmp, log: log, logValues: cfg.LogValues}, nil
+	return &analyzer{cmp: cmp, metrics: m, log: log, logValues: cfg.LogValues}, nil
 }
 
-// handle runs on a shadow worker, so it only compares and logs.
+// handle runs on a shadow worker, so it only compares, counts and logs.
 func (a *analyzer) handle(r shadow.Result) {
 	report := a.cmp.Compare(toSide(r.Primary), toSide(r.Shadow))
+	a.metrics.ObserveComparison(report, r.Shadow.Latency)
 
 	attrs := []slog.Attr{
 		slog.String("request_id", r.RequestID),

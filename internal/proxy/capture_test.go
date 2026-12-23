@@ -47,7 +47,7 @@ func TestGatewayCapturesPrimaryAndShadow(t *testing.T) {
 	shadowUpstream := newJSONServer(t, http.StatusNotFound, `{"v":2}`, 0)
 
 	results := make(chan shadow.Result, 1)
-	g := newGateway(captureConfig(t, primary.URL, shadowUpstream.URL), func(int) int { return 0 }, func(r shadow.Result) { results <- r })
+	g := newGateway(captureConfig(t, primary.URL, shadowUpstream.URL), func(int) int { return 0 }, func(r shadow.Result) { results <- r }, nil)
 	defer g.Close()
 
 	rec := httptest.NewRecorder()
@@ -83,7 +83,7 @@ func TestGatewayDoesNotMirrorCanaryTraffic(t *testing.T) {
 	cfg.Canary = &config.CanaryConfig{URL: config.URL{URL: mustParseURL(t, canary.URL)}, Weight: 50}
 
 	roll := 0
-	g := newGateway(cfg, func(int) int { return roll }, func(r shadow.Result) { results <- r })
+	g := newGateway(cfg, func(int) int { return roll }, func(r shadow.Result) { results <- r }, nil)
 
 	roll = 10 // under the weight: canary
 	rec := httptest.NewRecorder()
@@ -111,7 +111,7 @@ func TestGatewayCapturesPrimaryError(t *testing.T) {
 	shadowUpstream := newJSONServer(t, http.StatusOK, "shadow", 0)
 
 	results := make(chan shadow.Result, 1)
-	g := newGateway(captureConfig(t, downURL, shadowUpstream.URL), func(int) int { return 0 }, func(r shadow.Result) { results <- r })
+	g := newGateway(captureConfig(t, downURL, shadowUpstream.URL), func(int) int { return 0 }, func(r shadow.Result) { results <- r }, nil)
 	defer g.Close()
 
 	rec := httptest.NewRecorder()

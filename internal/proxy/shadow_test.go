@@ -79,7 +79,7 @@ func TestHangingShadowAddsNoLatency(t *testing.T) {
 	shadowUpstream, release := newHangingServer(t)
 
 	// The shadow timeout is far longer than any client should wait.
-	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 5*time.Second, 2, 100), func(int) int { return 0 }, nil)
+	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 5*time.Second, 2, 100), func(int) int { return 0 }, nil, nil)
 	defer g.Close()
 	defer release()
 
@@ -95,7 +95,7 @@ func TestFullShadowQueueDropsInsteadOfBlocking(t *testing.T) {
 	shadowUpstream, release := newHangingServer(t)
 
 	// One worker and one queue slot: at most two shadow requests are held, every other one is dropped.
-	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 5*time.Second, 1, 1), func(int) int { return 0 }, nil)
+	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 5*time.Second, 1, 1), func(int) int { return 0 }, nil, nil)
 	defer g.Close()
 	defer release()
 
@@ -117,7 +117,7 @@ func TestGatewayCloseLeaksNoGoroutines(t *testing.T) {
 	shadowUpstream, _ := newHangingServer(t)
 	before := runtime.NumGoroutine()
 
-	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 50*time.Millisecond, 4, 100), func(int) int { return 0 }, nil)
+	g := newGateway(shadowedConfig(t, primary.URL, shadowUpstream.URL, 50*time.Millisecond, 4, 100), func(int) int { return 0 }, nil, nil)
 	for range 10 {
 		get(t, g)
 	}
@@ -145,7 +145,7 @@ func TestGatewayCloseWithHangingShadowIsFast(t *testing.T) {
 	const shadowTimeout = 100 * time.Millisecond
 	cfg := shadowedConfig(t, primary.URL, shadowUpstream.URL, shadowTimeout, 1, 100)
 	cfg.Shadow.MaxQueueWait = 150 * time.Millisecond
-	g := newGateway(cfg, func(int) int { return 0 }, nil)
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
 
 	const n = 20
 	for range n {
@@ -174,7 +174,7 @@ func TestRequestsThatWouldExpireAreDroppedUpFront(t *testing.T) {
 	// One worker at 50ms per request reaches about 4 queued requests within 200ms; the queue would take 1000.
 	cfg := shadowedConfig(t, primary.URL, shadowUpstream.URL, time.Second, 1, 1000)
 	cfg.Shadow.MaxQueueWait = 200 * time.Millisecond
-	g := newGateway(cfg, func(int) int { return 0 }, nil)
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
 
 	// Let one send (50ms) finish so that the latency is measured rather than assumed to be the 1s timeout.
 	get(t, g)

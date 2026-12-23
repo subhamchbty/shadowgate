@@ -52,8 +52,9 @@ type Shadower struct {
 	onResult   func(Result)
 	pool       *pool[*task]
 
-	failed   atomic.Uint64
-	tooLarge atomic.Uint64
+	failed     atomic.Uint64
+	tooLarge   atomic.Uint64
+	unreadable atomic.Uint64
 }
 
 // task is one queued shadow request with the primary's outcome.
@@ -129,6 +130,8 @@ func (s *Shadower) Prepare(r *http.Request, requestID string) *Pending {
 		res.cancel()
 		if errors.Is(err, errBodyTooLarge) {
 			s.tooLarge.Add(1) // a chunked body that turned out larger than the cap
+		} else {
+			s.unreadable.Add(1)
 		}
 		return nil
 	}
@@ -189,7 +192,14 @@ func readCapped(body io.Reader, limit int64) (b []byte, truncated bool) {
 
 // Dropped reports how many shadow requests were discarded because the queue was as deep as is useful, its byte
 // budget was full, or the Shadower was closed.
-func (s *Shadower) Dropped() uint64 { return s.pool.dropped.Load() }
+func (s *Shadower) Dropped() uint64 { return s.pool.droppedTotal() }
+
+// DroppedFor reports how many shadow requests were dropped for one reason.
+func (s *Shadower) DroppedFor(r DropReason) uint64 { return s.pool.dropped[r].Load() }
+
+// Unreadable reports how many sampled requests were not mirrored because their body could not be read, usually
+// because the client went away while sending it.
+func (s *Shadower) Unreadable() uint64 { return s.unreadable.Load() }
 
 // Expired reports how many shadow requests were skipped because they waited in the queue longer than the
 // configured maximum.

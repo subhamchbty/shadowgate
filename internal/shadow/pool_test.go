@@ -22,7 +22,7 @@ func TestPoolRunsQueuedRequests(t *testing.T) {
 	if got := sent.Load(); got != 5 {
 		t.Errorf("sent %d requests, want 5", got)
 	}
-	if got := p.dropped.Load(); got != 0 {
+	if got := p.droppedTotal(); got != 0 {
 		t.Errorf("dropped = %d, want 0", got)
 	}
 }
@@ -59,7 +59,7 @@ func TestPoolDropsWhenFull(t *testing.T) {
 		t.Fatal("enqueue() blocked on a full queue")
 	}
 
-	if got := p.dropped.Load(); got != 1 {
+	if got := p.droppedTotal(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
 	}
 }
@@ -89,7 +89,7 @@ func TestPoolEnqueueAfterClose(t *testing.T) {
 	if p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
 		t.Error("enqueue() after close = true, want false")
 	}
-	if got := p.dropped.Load(); got != 1 {
+	if got := p.droppedTotal(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
 	}
 }
@@ -120,7 +120,7 @@ func TestPoolDropsOverByteBudget(t *testing.T) {
 	if !p.enqueue(req, 0) {
 		t.Error("enqueue(0) = false, want true: a request without a body costs no budget")
 	}
-	if got := p.dropped.Load(); got != 1 {
+	if got := p.droppedTotal(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
 	}
 
@@ -234,7 +234,7 @@ func TestReservationDoesNotHoldQueueSlot(t *testing.T) {
 	if held[2].submit(req, 0) {
 		t.Error("submit() = true with the queue full, want false")
 	}
-	if got := p.dropped.Load(); got != 1 {
+	if got := p.droppedTotal(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
 	}
 
@@ -274,9 +274,9 @@ func TestReservationCancelIsNotADrop(t *testing.T) {
 	res, _ := p.reserve(40)
 	res.cancel()
 
-	if p.bytes.Load() != 0 || p.slots.Load() != 0 || p.dropped.Load() != 0 {
+	if p.bytes.Load() != 0 || p.slots.Load() != 0 || p.droppedTotal() != 0 {
 		t.Errorf("after cancel: bytes = %d, slots = %d, dropped = %d, want all 0",
-			p.bytes.Load(), p.slots.Load(), p.dropped.Load())
+			p.bytes.Load(), p.slots.Load(), p.droppedTotal())
 	}
 }
 
@@ -292,9 +292,9 @@ func TestReservationSubmitAfterClose(t *testing.T) {
 	if res.submit(httptest.NewRequest(http.MethodGet, "/", nil), 40) {
 		t.Error("submit() after close = true, want false")
 	}
-	if p.bytes.Load() != 0 || p.slots.Load() != 0 || p.dropped.Load() != 1 {
+	if p.bytes.Load() != 0 || p.slots.Load() != 0 || p.droppedTotal() != 1 {
 		t.Errorf("after submit on a closed pool: bytes = %d, slots = %d, dropped = %d, want 0, 0, 1",
-			p.bytes.Load(), p.slots.Load(), p.dropped.Load())
+			p.bytes.Load(), p.slots.Load(), p.droppedTotal())
 	}
 }
 
@@ -347,7 +347,7 @@ func TestEnqueueStopsAtUsefulDepth(t *testing.T) {
 	if queued != 4 {
 		t.Errorf("queued %d requests, want 4 (2 workers × 100ms / 50ms) although the queue holds 100", queued)
 	}
-	if got := p.dropped.Load(); got != 1 {
+	if got := p.droppedTotal(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
 	}
 	// Keep draining started, so that the workers do not block on it while the queued requests finish.
@@ -370,5 +370,28 @@ func TestObserveMovingAverage(t *testing.T) {
 	p.observe(160 * time.Millisecond)
 	if got := time.Duration(p.latency.Load()); got != 90*time.Millisecond {
 		t.Errorf("latency = %v, want 90ms", got)
+	}
+}
+
+func TestPoolCountsDropReasons(t *testing.T) {
+	p, release := blockedPool(t, 1, 10)
+
+	// The byte budget is checked after the depth, so it is tested while the queue still has room.
+	if _, ok := p.reserve(11); ok { // byte_budget
+		t.Fatal("reserve(11) = true over a 10-byte budget")
+	}
+	p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) // fills the only queue slot
+	p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) // queue_depth
+	release()
+	p.close()
+	p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) // closed
+
+	for r, want := range map[DropReason]uint64{DropQueueDepth: 1, DropByteBudget: 1, DropClosed: 1} {
+		if got := p.dropped[r].Load(); got != want {
+			t.Errorf("dropped[%s] = %d, want %d", r, got, want)
+		}
+	}
+	if got := p.droppedTotal(); got != 3 {
+		t.Errorf("droppedTotal() = %d, want 3", got)
 	}
 }

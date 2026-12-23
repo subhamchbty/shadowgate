@@ -49,8 +49,45 @@ type pool[T any] struct {
 	latency  atomic.Int64
 	measured atomic.Bool
 
-	dropped atomic.Uint64
+	dropped [numDropReasons]atomic.Uint64 // indexed by DropReason
 	expired atomic.Uint64
+}
+
+// DropReason says why a request was dropped instead of queued.
+type DropReason int
+
+const (
+	DropQueueDepth DropReason = iota // the queue was as deep as a worker can reach within the queue wait
+	DropByteBudget                   // the byte budget was used up
+	DropClosed                       // the pool was closing
+	numDropReasons
+)
+
+// String is the reason's metric label.
+func (r DropReason) String() string {
+	switch r {
+	case DropQueueDepth:
+		return "queue_depth"
+	case DropByteBudget:
+		return "byte_budget"
+	case DropClosed:
+		return "closed"
+	}
+	return "unknown"
+}
+
+// DropReasons lists every DropReason.
+var DropReasons = []DropReason{DropQueueDepth, DropByteBudget, DropClosed}
+
+func (p *pool[T]) drop(r DropReason) { p.dropped[r].Add(1) }
+
+// droppedTotal is the number of drops for every reason together.
+func (p *pool[T]) droppedTotal() uint64 {
+	var n uint64
+	for i := range p.dropped {
+		n += p.dropped[i].Load()
+	}
+	return n
 }
 
 type job[T any] struct {
@@ -142,17 +179,17 @@ func (p *pool[T]) reserve(maxSize int64) (*reservation[T], bool) {
 	closed := p.closed
 	p.mu.RUnlock()
 	if closed {
-		p.dropped.Add(1)
+		p.drop(DropClosed)
 		return nil, false
 	}
 
 	if p.slots.Load() >= p.usefulDepth() {
-		p.dropped.Add(1)
+		p.drop(DropQueueDepth)
 		return nil, false
 	}
 	if p.bytes.Add(maxSize) > p.maxBytes {
 		p.bytes.Add(-maxSize)
-		p.dropped.Add(1)
+		p.drop(DropByteBudget)
 		return nil, false
 	}
 	return &reservation[T]{p: p, size: maxSize}, true
@@ -180,13 +217,13 @@ func (r *reservation[T]) submit(item T, size int64) bool {
 	defer p.mu.RUnlock()
 	if p.closed {
 		p.bytes.Add(-size)
-		p.dropped.Add(1)
+		p.drop(DropClosed)
 		return false
 	}
 	if p.slots.Add(1) > p.usefulDepth() {
 		p.slots.Add(-1)
 		p.bytes.Add(-size)
-		p.dropped.Add(1)
+		p.drop(DropQueueDepth)
 		return false
 	}
 	select {
@@ -195,7 +232,7 @@ func (r *reservation[T]) submit(item T, size int64) bool {
 	default: // unreachable while slots stays within the channel's capacity; kept so a mistake drops, not blocks
 		p.slots.Add(-1)
 		p.bytes.Add(-size)
-		p.dropped.Add(1)
+		p.drop(DropQueueDepth)
 		return false
 	}
 }

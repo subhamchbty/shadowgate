@@ -350,6 +350,9 @@ func TestMirrorCountsTooLarge(t *testing.T) {
 	if n := s.Dropped(); n != 0 {
 		t.Errorf("Dropped() = %d, want 0: a body that is too large is not a drop", n)
 	}
+	if n := s.Unreadable(); n != 1 {
+		t.Errorf("Unreadable() = %d, want 1", n)
+	}
 }
 
 // mirror runs a request through Prepare and Submit as the gateway does, without a primary response.

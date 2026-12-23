@@ -153,7 +153,7 @@ func TestProxyRoutesToSelectedUpstream(t *testing.T) {
 					t.Errorf("intN called with %d, want 100", n)
 				}
 				return tc.roll
-			}, nil)
+			}, nil, nil)
 
 			req := httptest.NewRequest("GET", "/test", nil)
 			rec := httptest.NewRecorder()
@@ -201,7 +201,7 @@ func TestGatewayMirrorsToShadow(t *testing.T) {
 			Write:          10 * time.Second,
 		},
 	}
-	g := newGateway(cfg, func(int) int { return 0 }, nil)
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
 	defer g.Close()
 
 	rec := httptest.NewRecorder()

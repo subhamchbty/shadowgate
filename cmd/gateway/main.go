@@ -8,6 +8,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/subhamchbty/shadowgate/internal/config"
 	"github.com/subhamchbty/shadowgate/internal/proxy"
 )
@@ -26,7 +28,8 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
 
-	handler, err := proxy.New(cfg, logger)
+	reg := prometheus.NewRegistry()
+	handler, err := proxy.New(cfg, logger, reg)
 	if err != nil {
 		log.Fatalf("failed to build gateway: %v", err)
 	}
