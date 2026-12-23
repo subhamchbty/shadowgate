@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -329,5 +330,26 @@ func TestHealthcheck(t *testing.T) {
 	srv.Close()
 	if got := healthcheck(srv.URL); got != 1 {
 		t.Errorf("healthcheck with nothing listening = %d, want 1", got)
+	}
+}
+
+// TestVersionFlag builds the binary as release builds do, setting main.version with -ldflags, so that renaming the
+// variable fails here and not in a release that reports the wrong version.
+func TestVersionFlag(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := filepath.Join(t.TempDir(), "weir")
+	build := exec.Command("go", "build", "-ldflags", "-X main.version=v1.2.3", "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+
+	out, err := exec.Command(bin, "-version").CombinedOutput()
+	if err != nil {
+		t.Fatalf("weir -version: %v\n%s", err, out)
+	}
+	if got, want := string(out), "weir v1.2.3\n"; got != want {
+		t.Errorf("weir -version printed %q, want %q", got, want)
 	}
 }
