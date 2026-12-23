@@ -41,6 +41,9 @@ func main() {
 	// Structured logs, so that shadow mismatches can be searched by request ID, path or field.
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
+	for _, w := range cfg.Warnings() {
+		logger.Warn(w)
+	}
 
 	// SIGTERM (from an orchestrator) or SIGINT (Ctrl-C) starts a graceful shutdown. Once it has started the
 	// signals are handed back to the default handling, so a second Ctrl-C kills the process at once.

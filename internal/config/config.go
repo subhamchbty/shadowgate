@@ -246,6 +246,18 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// Warnings lists settings that are valid but have a cost worth knowing about.
+func (c *Config) Warnings() []string {
+	var w []string
+	// Requests in flight get what is left of the shutdown timeout after the drain delay. A request allowed to run
+	// up to the write timeout may not fit, and is cut off when the deadline hits. That can be the right trade-off
+	// (an orchestrator's grace period caps the shutdown anyway), so it is not an error.
+	if left := c.Timeouts.ShutdownTimeout() - c.Timeouts.DrainDelay; left < c.Timeouts.Write {
+		w = append(w, fmt.Sprintf("shutdown timeout leaves %s for requests in flight after the drain delay, less than the write timeout %s: a slow request can be cut off during shutdown", left, c.Timeouts.Write))
+	}
+	return w
+}
+
 func (s *ShadowConfig) validate(c *Config) []error {
 	var errs []error
 

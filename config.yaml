@@ -49,7 +49,10 @@ timeouts:
   tls_handshake: 2s
   response_header: 10s
   write: 30s
-  shutdown: 25s # on SIGTERM/SIGINT: drain delay, finish requests in flight, drain the shadow queue; 25s if left out
+  # On SIGTERM/SIGINT: drain delay, finish requests in flight, drain the shadow queue; 25s if left out. Shorter than
+  # write here, so a request near the 30s write limit can be cut off during shutdown (logged as a warning at start):
+  # a deliberate trade-off, to finish within the 30s grace period orchestrators usually give.
+  shutdown: 25s
   # Behind a load balancer or in Kubernetes, set a few seconds: /readyz (on metrics_listen) reports 503 and the proxy
   # keeps serving for this long before closing, so new connections are not refused while the balancer catches up.
   drain_delay: 0s

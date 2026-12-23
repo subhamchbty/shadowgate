@@ -310,6 +310,17 @@ func TestShadowAllowedMethods(t *testing.T) {
 	}
 }
 
+func TestWarnings(t *testing.T) {
+	c := validConfig(t) // write 10s, shutdown left at the 25s default
+	if w := c.Warnings(); len(w) != 0 {
+		t.Errorf("Warnings() = %v, want none", w)
+	}
+	c.Timeouts.DrainDelay = 20 * time.Second // leaves 5s
+	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], "less than the write timeout") {
+		t.Errorf("Warnings() = %v, want one about the write timeout", w)
+	}
+}
+
 func TestShutdownTimeoutDefault(t *testing.T) {
 	if got := (Timeouts{}).ShutdownTimeout(); got != DefaultShutdownTimeout {
 		t.Errorf("ShutdownTimeout() with nothing set = %v, want %v", got, DefaultShutdownTimeout)
