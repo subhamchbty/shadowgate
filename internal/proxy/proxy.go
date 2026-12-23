@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
-	"net/url"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -61,7 +60,7 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 	}
 
 	g := &Gateway{
-		router:  &router{cfg: cfg, intN: intN},
+		router:  newRouter(cfg, intN),
 		metrics: m,
 		log:     slog.Default(),
 		proxy: &httputil.ReverseProxy{
@@ -200,30 +199,4 @@ func (g *Gateway) Close() {
 		g.shadow.Close()
 	}
 	g.proxy.Transport.(*http.Transport).CloseIdleConnections()
-}
-
-const (
-	primaryName = "primary"
-	canaryName  = "canary"
-)
-
-type upstream struct {
-	name string // primaryName or canaryName
-	url  *url.URL
-}
-
-type router struct {
-	cfg  *config.Config
-	intN func(int) int
-}
-
-func (r *router) pick() upstream {
-	primary := upstream{name: primaryName, url: r.cfg.Primary.URL}
-	if r.cfg.Canary == nil {
-		return primary
-	}
-	if r.intN(100) < r.cfg.Canary.Weight {
-		return upstream{name: canaryName, url: r.cfg.Canary.URL.URL}
-	}
-	return primary
 }

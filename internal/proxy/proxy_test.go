@@ -83,15 +83,12 @@ func TestResolveWeightedUpstream(t *testing.T) {
 				Canary:  tc.canary,
 			}
 
-			r := &router{
-				cfg: cfg,
-				intN: func(n int) int {
-					if n != 100 {
-						t.Errorf("intN called with %d, want 100", n)
-					}
-					return tc.roll
-				},
-			}
+			r := newRouter(cfg, func(n int) int {
+				if n != 100 {
+					t.Errorf("intN called with %d, want 100", n)
+				}
+				return tc.roll
+			})
 
 			got := r.pick()
 			if got.url != tc.want {
@@ -217,5 +214,29 @@ func TestGatewayMirrorsToShadow(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("shadow received nothing")
+	}
+}
+
+func TestRouterSetReplacesRoutes(t *testing.T) {
+	primaryURL := mustParseURL(t, "http://localhost:9001")
+	canaryURL := mustParseURL(t, "http://localhost:9002")
+	otherURL := mustParseURL(t, "http://localhost:9004")
+
+	r := newRouter(&config.Config{Primary: config.URL{URL: primaryURL}}, func(int) int { return 0 })
+	if got := r.pick(); got.name != primaryName {
+		t.Fatalf("before set: pick() = %q, want %q", got.name, primaryName)
+	}
+
+	r.set(&config.Config{
+		Primary: config.URL{URL: otherURL},
+		Canary:  &config.CanaryConfig{URL: config.URL{URL: canaryURL}, Weight: 100},
+	})
+	if got := r.pick(); got.name != canaryName || got.url != canaryURL {
+		t.Errorf("after adding a canary: pick() = %q %v, want %q %v", got.name, got.url, canaryName, canaryURL)
+	}
+
+	r.set(&config.Config{Primary: config.URL{URL: otherURL}})
+	if got := r.pick(); got.name != primaryName || got.url != otherURL {
+		t.Errorf("after removing the canary: pick() = %q %v, want %q %v", got.name, got.url, primaryName, otherURL)
 	}
 }
