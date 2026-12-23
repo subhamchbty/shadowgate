@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -39,12 +40,44 @@ type Config struct {
 	Listen   string        `yaml:"listen"`
 	Primary  URL           `yaml:"primary"`
 	Canary   *CanaryConfig `yaml:"canary"`
+	Shadow   *ShadowConfig `yaml:"shadow"`
 	Timeouts Timeouts      `yaml:"timeouts"`
 }
 
 type CanaryConfig struct {
 	URL    URL `yaml:"url"`
-	Weight int `yaml:"weight"`
+	Weight int `yaml:"weight"` // percentage of requests routed to the canary, 0 to 100
+}
+
+// ShadowConfig describes the upstream that receives a copy of live traffic.
+// Its responses are never returned to the client.
+type ShadowConfig struct {
+	URL           URL           `yaml:"url"`
+	SamplePercent float64       `yaml:"sample_percent"` // percentage of eligible requests to mirror, 0 to 100 (fractions allowed, e.g. 0.5)
+	Timeout       time.Duration `yaml:"timeout"`        // hard limit on one shadow request, independent of the client
+	MaxBodyBytes  int64         `yaml:"max_body_bytes"` // requests with a larger body are not mirrored; left out, it is 0 and only bodyless requests are mirrored
+	Workers       int           `yaml:"workers"`        // fixed number of goroutines sending shadow requests
+	QueueSize     int           `yaml:"queue_size"`     // most shadow requests waiting for a worker; fewer are admitted when the shadow is too slow to reach them within MaxQueueWait
+	// MaxQueuedBytes caps the body bytes held by shadow requests that are queued or being sent; more are dropped.
+	// It must be at least MaxBodyBytes, so it may be left out (0) only when MaxBodyBytes is 0.
+	// Without it the worst case is QueueSize × MaxBodyBytes.
+	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
+	// MaxQueueWait is how long a shadow request may wait for a worker before it is skipped as stale.
+	// It also bounds how long shutdown spends draining the queue.
+	MaxQueueWait time.Duration `yaml:"max_queue_wait"`
+	Methods      []string      `yaml:"methods"` // methods that may be mirrored; defaults to DefaultShadowMethods
+}
+
+// DefaultShadowMethods are the methods mirrored when none are configured. Only safe methods are on by default:
+// mirroring a POST would run its side effect (a payment, an email) a second time on the shadow.
+var DefaultShadowMethods = []string{"GET", "HEAD"}
+
+// AllowedMethods returns the configured methods, or DefaultShadowMethods when none are configured.
+func (s *ShadowConfig) AllowedMethods() []string {
+	if len(s.Methods) == 0 {
+		return DefaultShadowMethods
+	}
+	return s.Methods
 }
 
 type Timeouts struct {
@@ -75,6 +108,10 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if c.Shadow != nil {
+		errs = append(errs, c.Shadow.validate(c)...)
+	}
+
 	if c.Timeouts.Dial <= 0 {
 		errs = append(errs, errors.New("dial timeout must be greater than 0"))
 	}
@@ -98,6 +135,66 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+func (s *ShadowConfig) validate(c *Config) []error {
+	var errs []error
+
+	if s.URL.URL == nil {
+		errs = append(errs, errors.New("shadow URL is required"))
+	} else {
+		// Mirroring to an upstream that already serves live traffic would send it every request twice. This is only a
+		// guard against copy-paste mistakes: it compares the URLs as written, so the same server reached another way
+		// (localhost and 127.0.0.1, a trailing slash, a DNS alias, a load balancer in front) is not caught.
+		if c.Primary.URL != nil && s.URL.String() == c.Primary.URL.String() {
+			errs = append(errs, errors.New("shadow URL must differ from the primary URL"))
+		}
+		if c.Canary != nil && c.Canary.URL.URL != nil && s.URL.String() == c.Canary.URL.String() {
+			errs = append(errs, errors.New("shadow URL must differ from the canary URL"))
+		}
+	}
+
+	// Written as a negated range so that NaN is rejected too.
+	if !(s.SamplePercent >= 0 && s.SamplePercent <= 100) {
+		errs = append(errs, fmt.Errorf("shadow sample percent must be between 0 and 100, got %v", s.SamplePercent))
+	}
+	if s.Timeout <= 0 {
+		errs = append(errs, errors.New("shadow timeout must be greater than 0"))
+	}
+	if s.MaxBodyBytes < 0 {
+		errs = append(errs, fmt.Errorf("shadow max body bytes must not be negative, got %d", s.MaxBodyBytes))
+	}
+	// Only body bytes are charged to this budget. When max body bytes is 0 only bodyless requests are mirrored, so
+	// 0 (or leaving it out) is allowed then; whenever bodies are mirrored, the second check requires a real budget.
+	if s.MaxQueuedBytes < 0 {
+		errs = append(errs, fmt.Errorf("shadow max queued bytes must not be negative, got %d", s.MaxQueuedBytes))
+	} else if s.MaxQueuedBytes < s.MaxBodyBytes {
+		// The largest body that may be mirrored would never fit in the queue.
+		errs = append(errs, fmt.Errorf("shadow max queued bytes (%d) must be at least max body bytes (%d)", s.MaxQueuedBytes, s.MaxBodyBytes))
+	}
+	if s.MaxQueueWait <= 0 {
+		errs = append(errs, errors.New("shadow max queue wait must be greater than 0"))
+	}
+	if s.Workers <= 0 {
+		errs = append(errs, fmt.Errorf("shadow workers must be greater than 0, got %d", s.Workers))
+	}
+	if s.QueueSize <= 0 {
+		errs = append(errs, fmt.Errorf("shadow queue size must be greater than 0, got %d", s.QueueSize))
+	}
+
+	for _, m := range s.Methods {
+		switch {
+		case m == "":
+			errs = append(errs, errors.New("shadow methods must not contain an empty method"))
+		case strings.ContainsAny(m, " \t"):
+			errs = append(errs, fmt.Errorf("shadow method %q must not contain whitespace", m))
+		case m != strings.ToUpper(m):
+			// Methods are case-sensitive, so "get" would silently never match a GET request.
+			errs = append(errs, fmt.Errorf("shadow method %q must be upper case (methods are case-sensitive)", m))
+		}
+	}
+
+	return errs
 }
 
 func Load(path string) (*Config, error) {

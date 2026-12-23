@@ -3,9 +3,11 @@ package config
 import (
 	"errors"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -24,10 +26,25 @@ func validConfig(t *testing.T) *Config {
 		t.Fatalf("failed to parse canary URL: %v", err)
 	}
 
+	shadowURL, err := url.Parse("http://localhost:9003")
+	if err != nil {
+		t.Fatalf("failed to parse shadow URL: %v", err)
+	}
+
 	return &Config{
 		Listen:  ":8080",
 		Primary: URL{URL: primaryURL},
 		Canary:  &CanaryConfig{URL: URL{URL: canaryURL}, Weight: 50},
+		Shadow: &ShadowConfig{
+			URL:            URL{URL: shadowURL},
+			SamplePercent:  50,
+			Timeout:        time.Second,
+			MaxBodyBytes:   1 << 20,
+			Workers:        4,
+			QueueSize:      100,
+			MaxQueuedBytes: 8 << 20,
+			MaxQueueWait:   500 * time.Millisecond,
+		},
 		Timeouts: Timeouts{
 			Dial:           2 * time.Second,
 			TLSHandshake:   2 * time.Second,
@@ -54,6 +71,37 @@ func TestConfigValidate(t *testing.T) {
 		{name: "weight 0", mutate: func(c *Config) { c.Canary.Weight = 0 }},
 		{name: "weight 100", mutate: func(c *Config) { c.Canary.Weight = 100 }},
 		{name: "weight 101", mutate: func(c *Config) { c.Canary.Weight = 101 }, wantErrs: []string{"canary weight"}},
+
+		{name: "no shadow", mutate: func(c *Config) { c.Shadow = nil }},
+		{name: "no shadow URL", mutate: func(c *Config) { c.Shadow.URL.URL = nil }, wantErrs: []string{"shadow URL is required"}},
+		{name: "shadow URL equals primary", mutate: func(c *Config) { c.Shadow.URL.URL = c.Primary.URL }, wantErrs: []string{"differ from the primary"}},
+		{name: "shadow URL equals canary", mutate: func(c *Config) { c.Shadow.URL.URL = c.Canary.URL.URL }, wantErrs: []string{"differ from the canary"}},
+		{name: "shadow check survives a missing canary URL", mutate: func(c *Config) { c.Canary.URL.URL = nil }, wantErrs: []string{"canary URL is required"}},
+		{name: "sample percent -0.1", mutate: func(c *Config) { c.Shadow.SamplePercent = -0.1 }, wantErrs: []string{"sample percent"}},
+		{name: "sample percent 0", mutate: func(c *Config) { c.Shadow.SamplePercent = 0 }},
+		{name: "sample percent 0.5", mutate: func(c *Config) { c.Shadow.SamplePercent = 0.5 }},
+		{name: "sample percent 100", mutate: func(c *Config) { c.Shadow.SamplePercent = 100 }},
+		{name: "sample percent 100.1", mutate: func(c *Config) { c.Shadow.SamplePercent = 100.1 }, wantErrs: []string{"sample percent"}},
+		{name: "sample percent NaN", mutate: func(c *Config) { c.Shadow.SamplePercent = math.NaN() }, wantErrs: []string{"sample percent"}},
+		{name: "zero shadow timeout", mutate: func(c *Config) { c.Shadow.Timeout = 0 }, wantErrs: []string{"shadow timeout"}},
+		{name: "zero max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = 0 }},
+		{name: "negative max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = -1 }, wantErrs: []string{"max body bytes"}},
+		{name: "negative max queued bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = -1 }, wantErrs: []string{"max queued bytes must not be negative"}},
+		{name: "zero max queued bytes while bodies are mirrored", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = 0 }, wantErrs: []string{"must be at least max body bytes"}},
+		{name: "zero max queued bytes when only bodyless requests are mirrored", mutate: func(c *Config) {
+			c.Shadow.MaxBodyBytes = 0
+			c.Shadow.MaxQueuedBytes = 0
+		}},
+		{name: "max queued bytes below max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes - 1 }, wantErrs: []string{"must be at least max body bytes"}},
+		{name: "max queued bytes equal to max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes }},
+		{name: "zero max queue wait", mutate: func(c *Config) { c.Shadow.MaxQueueWait = 0 }, wantErrs: []string{"max queue wait"}},
+		{name: "zero workers", mutate: func(c *Config) { c.Shadow.Workers = 0 }, wantErrs: []string{"shadow workers"}},
+		{name: "zero queue size", mutate: func(c *Config) { c.Shadow.QueueSize = 0 }, wantErrs: []string{"shadow queue size"}},
+
+		{name: "custom shadow methods", mutate: func(c *Config) { c.Shadow.Methods = []string{"GET", "POST"} }},
+		{name: "empty shadow method", mutate: func(c *Config) { c.Shadow.Methods = []string{""} }, wantErrs: []string{"empty method"}},
+		{name: "lower case shadow method", mutate: func(c *Config) { c.Shadow.Methods = []string{"get"} }, wantErrs: []string{"must be upper case"}},
+		{name: "shadow method with space", mutate: func(c *Config) { c.Shadow.Methods = []string{"GET POST"} }, wantErrs: []string{"whitespace"}},
 
 		{name: "negative dial timeout", mutate: func(c *Config) { c.Timeouts.Dial = -1 }, wantErrs: []string{"dial timeout"}},
 		{name: "zero TLS handshake timeout", mutate: func(c *Config) { c.Timeouts.TLSHandshake = 0 }, wantErrs: []string{"TLS handshake timeout must"}},
@@ -113,6 +161,16 @@ primary: "http://localhost:9001"
 canary:
   url: "http://localhost:9002"
   weight: 50
+shadow:
+  url: "http://localhost:9003"
+  sample_percent: 50
+  timeout: 1s
+  max_body_bytes: 1048576
+  workers: 4
+  queue_size: 100
+  max_queued_bytes: 8388608
+  max_queue_wait: 500ms
+  methods: ["GET", "PUT"]
 timeouts:
   dial: 2s
   tls_handshake: 2s
@@ -142,6 +200,28 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("Canary.Weight = %d, want 50", cfg.Canary.Weight)
 	}
 
+	wantShadow := ShadowConfig{
+		SamplePercent:  50,
+		Timeout:        time.Second,
+		MaxBodyBytes:   1 << 20,
+		Workers:        4,
+		QueueSize:      100,
+		MaxQueuedBytes: 8 << 20,
+		MaxQueueWait:   500 * time.Millisecond,
+		Methods:        []string{"GET", "PUT"},
+	}
+	if cfg.Shadow == nil {
+		t.Fatal("Shadow = nil, want a shadow config")
+	}
+	if got := cfg.Shadow.URL.URL.String(); got != "http://localhost:9003" {
+		t.Errorf("Shadow.URL = %q, want %q", got, "http://localhost:9003")
+	}
+	gotShadow := *cfg.Shadow
+	gotShadow.URL = URL{}
+	if !reflect.DeepEqual(gotShadow, wantShadow) {
+		t.Errorf("Shadow = %+v, want %+v", gotShadow, wantShadow)
+	}
+
 	wantTimeouts := Timeouts{
 		Dial:           2 * time.Second,
 		TLSHandshake:   2 * time.Second,
@@ -164,6 +244,8 @@ func TestLoadConfigErrors(t *testing.T) {
 		{name: "primary without scheme", yaml: strings.Replace(validYAML, "http://localhost:9001", "localhost:9001", 1), wantErr: "must have a scheme and host"},
 		{name: "primary with ftp scheme", yaml: strings.Replace(validYAML, "http://localhost:9001", "ftp://localhost:9001", 1), wantErr: "must use http or https"},
 		{name: "duration as bare number", yaml: strings.Replace(validYAML, "dial: 2s", "dial: 5", 1), wantErr: "time.Duration"},
+		{name: "shadow with unknown key", yaml: strings.Replace(validYAML, "  queue_size: 100", "  queue_size: 100\n  rate: 1", 1), wantErr: "field rate not found"},
+		{name: "shadow fails validation", yaml: strings.Replace(validYAML, "sample_percent: 50", "sample_percent: 150", 1), wantErr: "sample percent"},
 		{name: "parses but fails validation", yaml: strings.Replace(validYAML, "weight: 50", "weight: 150", 1), wantErr: "canary weight"},
 	}
 
@@ -185,4 +267,15 @@ func TestLoadConfigErrors(t *testing.T) {
 			t.Errorf("Load() error = %v, want fs.ErrNotExist", err)
 		}
 	})
+}
+
+func TestShadowAllowedMethods(t *testing.T) {
+	if got := (&ShadowConfig{}).AllowedMethods(); !reflect.DeepEqual(got, DefaultShadowMethods) {
+		t.Errorf("AllowedMethods() with none configured = %v, want %v", got, DefaultShadowMethods)
+	}
+
+	want := []string{"GET", "POST"}
+	if got := (&ShadowConfig{Methods: want}).AllowedMethods(); !reflect.DeepEqual(got, want) {
+		t.Errorf("AllowedMethods() = %v, want %v", got, want)
+	}
 }
