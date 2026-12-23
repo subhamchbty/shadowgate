@@ -1,6 +1,9 @@
 package proxy
 
 import (
+	"context"
+	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -193,5 +196,24 @@ func TestRequestsThatWouldExpireAreDroppedUpFront(t *testing.T) {
 	}
 	if got := g.shadow.Dropped(); got < n-10 {
 		t.Errorf("Dropped() = %d, want at least %d", got, n-10)
+	}
+}
+
+func TestGatewayShutdownHonoursDeadline(t *testing.T) {
+	primary := newFastServer(t)
+	shadowSrv, release := newHangingServer(t)
+	defer release()
+	g := newGateway(shadowedConfig(t, primary.URL, shadowSrv.URL, time.Minute, 1, 10), rand.IntN, nil, nil)
+
+	get(t, g) // its shadow copy hangs on the only worker
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := g.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Shutdown() = %v, want context.DeadlineExceeded with a hanging shadow", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("Shutdown took %v, want it to give up at the deadline", d)
 	}
 }

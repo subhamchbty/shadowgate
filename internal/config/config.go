@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -156,6 +157,21 @@ type Timeouts struct {
 	TLSHandshake   time.Duration `yaml:"tls_handshake"`
 	ResponseHeader time.Duration `yaml:"response_header"`
 	Write          time.Duration `yaml:"write"`
+	// Shutdown is how long a graceful shutdown may take in all: finishing requests in flight, then draining the
+	// shadow queue. Left out, it is DefaultShutdownTimeout.
+	Shutdown time.Duration `yaml:"shutdown"`
+}
+
+// DefaultShutdownTimeout is the shutdown limit when none is configured. It is under the 30s grace period
+// orchestrators commonly give before killing a process, minus a margin.
+const DefaultShutdownTimeout = 25 * time.Second
+
+// ShutdownTimeout returns the configured shutdown limit, or DefaultShutdownTimeout.
+func (t Timeouts) ShutdownTimeout() time.Duration {
+	if t.Shutdown == 0 {
+		return DefaultShutdownTimeout
+	}
+	return t.Shutdown
 }
 
 func (c *Config) Validate() error {
@@ -166,7 +182,8 @@ func (c *Config) Validate() error {
 	}
 	// Same text only: ":8080" and "0.0.0.0:8080" are the same port but are not caught here; the second listener
 	// then fails to start, which is loud enough.
-	if c.MetricsListen != "" && c.MetricsListen == c.Listen {
+	// Port 0 asks the system for any free port, so two listeners written the same way still get different ports.
+	if _, port, _ := net.SplitHostPort(c.Listen); c.MetricsListen != "" && c.MetricsListen == c.Listen && port != "0" {
 		errs = append(errs, errors.New("metrics listen address must differ from the listen address, so that /metrics is never proxied"))
 	}
 
@@ -202,6 +219,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Timeouts.Write <= 0 {
 		errs = append(errs, errors.New("write timeout must be greater than 0"))
+	}
+	if c.Timeouts.Shutdown < 0 {
+		errs = append(errs, errors.New("shutdown timeout must not be negative"))
 	}
 	// If both deadlines fire at the same instant, it's a race whether the client gets a 502 or an empty reply
 	budget := c.Timeouts.Dial + c.Timeouts.TLSHandshake + c.Timeouts.ResponseHeader

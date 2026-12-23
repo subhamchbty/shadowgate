@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -128,5 +131,99 @@ func TestReloadOnSignalWarnsAboutRestart(t *testing.T) {
 	if !strings.Contains(logs.String(), `"msg":"config changes need a restart to take effect"`) ||
 		!strings.Contains(logs.String(), `"settings":["listen","shadow.workers"]`) {
 		t.Errorf("want a warning naming the settings that need a restart, got:\n%s", logs.String())
+	}
+}
+
+func testAppConfig(t *testing.T, primaryURL string) *config.Config {
+	t.Helper()
+	cfg, err := config.Load(writeTestConfig(t, fmt.Sprintf(`
+listen: "127.0.0.1:0"
+metrics_listen: "127.0.0.1:0"
+primary: %q
+timeouts:
+  dial: 1s
+  tls_handshake: 1s
+  response_header: 5s
+  write: 10s
+  shutdown: 5s
+`, primaryURL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func writeTestConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestAppFinishesRequestsInFlightOnShutdown(t *testing.T) {
+	arrived := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(arrived)
+		time.Sleep(300 * time.Millisecond) // still working when the shutdown starts
+		w.Write([]byte("done"))
+	}))
+	defer upstream.Close()
+
+	a, err := newApp(testAppConfig(t, upstream.URL), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan error, 1)
+	go func() { stopped <- a.run(ctx) }()
+
+	type result struct {
+		body string
+		err  error
+	}
+	got := make(chan result, 1)
+	go func() {
+		resp, err := http.Get("http://" + a.addr() + "/")
+		if err != nil {
+			got <- result{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		got <- result{string(b), err}
+	}()
+
+	<-arrived
+	cancel() // the signal arrives while the request is at the upstream
+
+	if r := <-got; r.err != nil || r.body != "done" {
+		t.Errorf("request in flight got %q, %v; want it to finish with %q", r.body, r.err, "done")
+	}
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Errorf("run() = %v, want nil after a clean shutdown", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return after shutdown")
+	}
+	if _, err := http.Get("http://" + a.addr() + "/"); err == nil {
+		t.Error("a new request was accepted after shutdown")
+	}
+}
+
+func TestNewAppFailsOnBusyPort(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+
+	cfg := testAppConfig(t, "http://127.0.0.1:1")
+	cfg.MetricsListen = busy.Addr().String()
+	if _, err := newApp(cfg, slog.New(slog.DiscardHandler)); err == nil {
+		t.Error("newApp() succeeded with the metrics port in use, want an error at startup")
 	}
 }

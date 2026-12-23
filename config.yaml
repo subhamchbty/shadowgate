@@ -49,3 +49,4 @@ timeouts:
   tls_handshake: 2s
   response_header: 10s
   write: 30s
+  shutdown: 25s # on SIGTERM/SIGINT: finish requests in flight, then drain the shadow queue, within this; 25s if left out

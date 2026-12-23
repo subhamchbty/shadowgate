@@ -297,11 +297,17 @@ func (s *statusRecorder) status() int {
 
 // Close stops the shadow workers after they finish the shadow requests already queued, and closes idle upstream
 // connections. Call it after the server has stopped sending requests to the gateway.
-func (g *Gateway) Close() {
+func (g *Gateway) Close() { g.Shutdown(context.Background()) }
+
+// Shutdown is Close with a deadline: if ctx ends before the shadow queue has drained, it returns ctx.Err() and
+// stops waiting.
+func (g *Gateway) Shutdown(ctx context.Context) error {
+	var err error
 	if g.shadow != nil {
-		g.shadow.Close()
+		err = g.shadow.Shutdown(ctx)
 	}
 	g.proxy.Transport.(*http.Transport).CloseIdleConnections()
+	return err
 }
 
 // Reload switches the gateway to cfg, which must already be valid (config.Load validates it). It applies what can

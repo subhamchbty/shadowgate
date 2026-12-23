@@ -287,7 +287,12 @@ func (s *Shadower) BreakerSkipped() uint64 { return s.breakerSkipped.Load() }
 
 // Close stops accepting shadow requests, waits for queued ones to finish, then closes the idle keep-alive
 // connections, whose read and write goroutines would otherwise outlive the Shadower.
-func (s *Shadower) Close() {
-	s.pool.close()
+func (s *Shadower) Close() { s.Shutdown(context.Background()) }
+
+// Shutdown is Close with a deadline. If ctx ends before the queue has drained, it returns ctx.Err() and the
+// remaining shadow requests are left to the workers, which the exiting process stops.
+func (s *Shadower) Shutdown(ctx context.Context) error {
+	err := s.pool.shutdown(ctx)
 	s.client.CloseIdleConnections()
+	return err
 }
