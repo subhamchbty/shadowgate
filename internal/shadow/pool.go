@@ -20,9 +20,15 @@ import (
 // A queued request is also bounded in age: one that has waited longer than maxWait is skipped instead of sent.
 // It would be stale for comparison, and without the limit a queue of a slow shadow could hold work for
 // queue size / workers × shadow timeout, which is also how long close would take to drain it.
+//
+// The age limit also caps how deep the queue is worth filling: a worker reaches a request within maxWait only
+// if at most about workers × maxWait / latency requests are ahead of it. Admitting more would read, copy and
+// clone bodies that can only expire. So reserve admits at most that many, using a moving average of how long
+// sends take, and queueSize is only a hard ceiling. Expiry remains as the backstop for a sudden slowdown.
 type pool struct {
 	jobs      chan job
 	send      func(*http.Request)
+	workers   int64
 	queueSize int64
 	maxBytes  int64
 	maxWait   time.Duration
@@ -32,10 +38,17 @@ type pool struct {
 	mu     sync.RWMutex // guards closed, so that submit never sends on a closed channel
 	closed bool
 
-	// slots counts reservations plus jobs still in the channel. It never exceeds queueSize, so a holder of a
-	// reservation always finds room in the channel.
-	slots   atomic.Int64
-	bytes   atomic.Int64 // body bytes reserved or held by queued and in-flight jobs
+	// slots counts reservations plus jobs still in the channel. It never exceeds queueSize (the channel's
+	// capacity), so a holder of a reservation always finds room in the channel.
+	slots atomic.Int64
+	bytes atomic.Int64 // body bytes reserved or held by queued and in-flight jobs
+
+	// latency is a moving average of send durations in nanoseconds. It starts at a pessimistic estimate (the
+	// shadow timeout), which the first real send replaces, so a burst at startup cannot fill the queue before
+	// anything has been measured. measured records whether that first send has happened.
+	latency  atomic.Int64
+	measured atomic.Bool
+
 	dropped atomic.Uint64
 	expired atomic.Uint64
 }
@@ -46,15 +59,18 @@ type job struct {
 	enqueued time.Time
 }
 
-func newPool(workers, queueSize int, maxBytes int64, maxWait time.Duration, send func(*http.Request)) *pool {
+// initialLatency is the send duration assumed until the first send has been measured; 0 means no assumption.
+func newPool(workers, queueSize int, maxBytes int64, maxWait, initialLatency time.Duration, send func(*http.Request)) *pool {
 	p := &pool{
 		jobs:      make(chan job, queueSize),
 		send:      send,
+		workers:   int64(workers),
 		queueSize: int64(queueSize),
 		maxBytes:  maxBytes,
 		maxWait:   maxWait,
 		now:       time.Now,
 	}
+	p.latency.Store(int64(initialLatency))
 	p.wg.Add(workers)
 	for range workers {
 		go p.work()
@@ -66,13 +82,40 @@ func (p *pool) work() {
 	defer p.wg.Done()
 	for j := range p.jobs {
 		p.slots.Add(-1) // the job has left the queue
-		if p.now().Sub(j.enqueued) > p.maxWait {
+		if start := p.now(); start.Sub(j.enqueued) > p.maxWait {
+			// Not measured: a skipped request takes no time, and counting it would make the shadow look fast.
 			p.expired.Add(1)
 		} else {
 			p.send(j.req)
+			p.observe(p.now().Sub(start))
 		}
 		p.bytes.Add(-j.size)
 	}
+}
+
+// observe adds one send duration to the moving average, weighting the newest send 1/8.
+func (p *pool) observe(d time.Duration) {
+	if !p.measured.Swap(true) {
+		p.latency.Store(int64(d)) // the first real measurement replaces the initial estimate
+		return
+	}
+	for {
+		old := p.latency.Load()
+		if p.latency.CompareAndSwap(old, old+(int64(d)-old)/8) {
+			return
+		}
+	}
+}
+
+// usefulDepth is how many requests may wait in the queue and still be reached by a worker within maxWait:
+// workers × maxWait / latency, at most queueSize and at least 1. The floor keeps requests flowing to a very slow
+// shadow, so that its latency keeps being measured and the depth can grow again when it recovers.
+func (p *pool) usefulDepth() int64 {
+	lat := p.latency.Load()
+	if lat <= 0 {
+		return p.queueSize
+	}
+	return max(min(p.workers*int64(p.maxWait)/lat, p.queueSize), 1)
 }
 
 // reservation is a queue slot and up to size body bytes, held while the caller prepares a request.
@@ -83,7 +126,8 @@ type reservation struct {
 }
 
 // reserve claims a queue slot and maxSize body bytes without blocking. It returns false, and counts a drop, when
-// the queue is full, the byte budget would be exceeded, or the pool is closed. Nothing has to be released then.
+// the queue is as deep as is useful (see usefulDepth), the byte budget would be exceeded, or the pool is closed.
+// Nothing has to be released then.
 //
 // Each counter is reserved first and given back on failure. Two racing callers can each see the other's
 // reservation and both drop; that errs on the side of doing less work, never more.
@@ -96,7 +140,7 @@ func (p *pool) reserve(maxSize int64) (reservation, bool) {
 		return reservation{}, false
 	}
 
-	if p.slots.Add(1) > p.queueSize {
+	if p.slots.Add(1) > p.usefulDepth() {
 		p.slots.Add(-1)
 		p.dropped.Add(1)
 		return reservation{}, false

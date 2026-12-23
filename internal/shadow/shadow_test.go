@@ -44,7 +44,7 @@ func shadowConfig(t *testing.T, rawURL string) *config.ShadowConfig {
 		Workers:        1,
 		QueueSize:      10,
 		MaxQueuedBytes: 1 << 20,
-		MaxQueueWait:   time.Second,
+		MaxQueueWait:   time.Minute, // long enough that the queue depth limit never applies unless a test lowers it
 	}
 }
 

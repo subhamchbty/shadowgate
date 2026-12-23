@@ -47,7 +47,7 @@ func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func()
 		client:     client,
 		randFloat:  randFloat,
 	}
-	s.pool = newPool(cfg.Workers, cfg.QueueSize, cfg.MaxQueuedBytes, cfg.MaxQueueWait, s.send)
+	s.pool = newPool(cfg.Workers, cfg.QueueSize, cfg.MaxQueuedBytes, cfg.MaxQueueWait, cfg.Timeout, s.send)
 	return s
 }
 
@@ -110,7 +110,8 @@ func (s *Shadower) send(req *http.Request) {
 	io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 }
 
-// Dropped reports how many shadow requests were discarded because the queue or its byte budget was full. A dropped
+// Dropped reports how many shadow requests were discarded because the queue was as deep as is useful or its byte
+// budget was full. A dropped
 // request's body was never read for the shadow.
 func (s *Shadower) Dropped() uint64 { return s.pool.dropped.Load() }
 

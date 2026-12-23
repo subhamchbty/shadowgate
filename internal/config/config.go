@@ -57,7 +57,7 @@ type ShadowConfig struct {
 	Timeout       time.Duration `yaml:"timeout"`        // hard limit on one shadow request, independent of the client
 	MaxBodyBytes  int64         `yaml:"max_body_bytes"` // requests with a larger body are not mirrored; left out, it is 0 and only bodyless requests are mirrored
 	Workers       int           `yaml:"workers"`        // fixed number of goroutines sending shadow requests
-	QueueSize     int           `yaml:"queue_size"`     // shadow requests waiting for a worker; more are dropped
+	QueueSize     int           `yaml:"queue_size"`     // most shadow requests waiting for a worker; fewer are admitted when the shadow is too slow to reach them within MaxQueueWait
 	// MaxQueuedBytes caps the body bytes held by shadow requests that are queued or being sent; more are dropped.
 	// Without it the worst case is QueueSize × MaxBodyBytes.
 	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`

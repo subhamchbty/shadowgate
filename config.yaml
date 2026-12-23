@@ -9,7 +9,10 @@ shadow:
   timeout: 2s
   max_body_bytes: 1048576 # larger bodies are not mirrored; if left out it is 0, so only requests without a body are mirrored
   workers: 8
-  queue_size: 1000
+  # Hard ceiling. Requests are admitted only while fewer than workers × max_queue_wait / shadow latency
+  # (measured) are waiting, since deeper requests would expire before a worker reached them. With 8 workers and
+  # 500ms that is 200 at a 20ms shadow, 80 at 50ms.
+  queue_size: 200
   max_queued_bytes: 67108864 # 64 MiB across all queued shadow bodies, instead of up to queue_size × max_body_bytes
   max_queue_wait: 500ms      # skip requests that waited longer; also bounds the shutdown drain
 timeouts:

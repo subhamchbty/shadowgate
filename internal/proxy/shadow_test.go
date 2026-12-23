@@ -156,10 +156,40 @@ func TestGatewayCloseDrainIsBounded(t *testing.T) {
 	if elapsed > time.Second {
 		t.Errorf("Close took %v, want about %v", elapsed, cfg.Shadow.MaxQueueWait+shadowTimeout)
 	}
-	if got := g.shadow.Expired(); got == 0 {
-		t.Error("Expired() = 0, want stale requests skipped during the drain")
-	}
+	// Most requests never get in: a 100ms shadow and a 150ms wait leave room for one queued request.
 	if sent := n - int(g.shadow.Expired()) - int(g.shadow.Dropped()); sent > 5 {
 		t.Errorf("%d requests were sent to the hanging shadow, want only the few that were fresh", sent)
+	}
+}
+
+func TestRequestsThatWouldExpireAreDroppedUpFront(t *testing.T) {
+	primary := newFastServer(t)
+	shadowUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(50 * time.Millisecond)
+	}))
+	defer shadowUpstream.Close()
+
+	// One worker at 50ms per request reaches about 4 queued requests within 200ms; the queue would take 1000.
+	cfg := shadowedConfig(t, primary.URL, shadowUpstream.URL, time.Second, 1, 1000)
+	cfg.Shadow.MaxQueueWait = 200 * time.Millisecond
+	g := newGateway(cfg, func(int) int { return 0 })
+
+	// Let one send (50ms) finish so that the latency is measured rather than assumed to be the 1s timeout.
+	get(t, g)
+	time.Sleep(200 * time.Millisecond)
+
+	const n = 50
+	for range n {
+		get(t, g)
+	}
+	g.Close()
+
+	// The few at the edge of the useful depth may still expire when timing is uneven; without the limit, about
+	// 45 of the 50 were buffered and cloned only to expire.
+	if got := g.shadow.Expired(); got > 3 {
+		t.Errorf("Expired() = %d, want at most 3: requests that cannot be reached in time should be dropped up front", got)
+	}
+	if got := g.shadow.Dropped(); got < n-10 {
+		t.Errorf("Dropped() = %d, want at least %d", got, n-10)
 	}
 }
