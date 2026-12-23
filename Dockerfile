@@ -29,10 +29,11 @@ ENTRYPOINT ["/upstream"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=build-gateway /out/gateway /gateway
-# A default config so the image starts on its own; mount a directory over /etc/shadowgate to use another. Mount the
-# directory rather than the file, so that edits followed by SIGHUP are seen (editors often replace the file, which a
-# single-file bind mount does not follow).
-COPY config.yaml /etc/shadowgate/config.yaml
+# The default config is the compose stack's: it expects upstreams reachable as primary, canary and shadow, as in
+# docker-compose.yml. Anywhere else those names do not resolve and every request gets a 502, so mount your own
+# config over /etc/shadowgate. Mount the directory rather than the file, so that edits followed by SIGHUP are seen
+# (editors often replace the file, which a single-file bind mount does not follow).
+COPY deploy/config.yaml /etc/shadowgate/config.yaml
 EXPOSE 8080 9090
 ENTRYPOINT ["/gateway"]
 CMD ["-config", "/etc/shadowgate/config.yaml"]
