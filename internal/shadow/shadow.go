@@ -47,7 +47,7 @@ func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func()
 		client:     client,
 		randFloat:  randFloat,
 	}
-	s.pool = newPool(cfg.Workers, cfg.QueueSize, s.send)
+	s.pool = newPool(cfg.Workers, cfg.QueueSize, cfg.MaxQueuedBytes, s.send)
 	return s
 }
 
@@ -70,7 +70,7 @@ func (s *Shadower) Mirror(r *http.Request) {
 	// before the shadow is sent. WithoutCancel keeps the context's values (request ID, trace) but drops its
 	// cancellation and deadline, so the shadow is not cut off when the client is done.
 	ctx := context.WithoutCancel(r.Context())
-	s.pool.enqueue(newRequest(ctx, r, body, s.target))
+	s.pool.enqueue(newRequest(ctx, r, body, s.target), int64(len(body)))
 }
 
 func (s *Shadower) send(req *http.Request) {
@@ -88,7 +88,7 @@ func (s *Shadower) send(req *http.Request) {
 	io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 }
 
-// Dropped reports how many shadow requests were discarded because the queue was full.
+// Dropped reports how many shadow requests were discarded because the queue or its byte budget was full.
 func (s *Shadower) Dropped() uint64 { return s.pool.dropped.Load() }
 
 // Failed reports how many shadow requests got no response (connection error or timeout).

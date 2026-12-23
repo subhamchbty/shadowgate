@@ -8,24 +8,34 @@ import (
 
 // pool runs shadow requests on a fixed number of workers fed by a bounded queue.
 //
-// The request path only ever does a non-blocking send into the queue. When the shadow is slow the queue fills up
-// and new shadow requests are dropped and counted, so a slow shadow costs memory up to the queue size and never
-// adds latency to the client or grows the number of goroutines.
+// The request path only ever does a non-blocking send into the queue, so a slow shadow never adds latency to the
+// client or grows the number of goroutines. What a queued request costs is mostly its buffered body, so the queue
+// is bounded twice: by count (queue size) and by the total body bytes held by queued and in-flight requests
+// (maxBytes). Without the byte limit the worst case would be queue size × max body size. A request that would go
+// over either limit is dropped and counted.
 type pool struct {
-	jobs chan *http.Request
-	send func(*http.Request)
-	wg   sync.WaitGroup
+	jobs     chan job
+	send     func(*http.Request)
+	maxBytes int64
+	wg       sync.WaitGroup
 
 	mu     sync.RWMutex // guards closed, so that enqueue never sends on a closed channel
 	closed bool
 
+	bytes   atomic.Int64 // body bytes held by queued and in-flight jobs
 	dropped atomic.Uint64
 }
 
-func newPool(workers, queueSize int, send func(*http.Request)) *pool {
+type job struct {
+	req  *http.Request
+	size int64 // body bytes the job holds until it is done
+}
+
+func newPool(workers, queueSize int, maxBytes int64, send func(*http.Request)) *pool {
 	p := &pool{
-		jobs: make(chan *http.Request, queueSize),
-		send: send,
+		jobs:     make(chan job, queueSize),
+		send:     send,
+		maxBytes: maxBytes,
 	}
 	p.wg.Add(workers)
 	for range workers {
@@ -36,14 +46,15 @@ func newPool(workers, queueSize int, send func(*http.Request)) *pool {
 
 func (p *pool) work() {
 	defer p.wg.Done()
-	for req := range p.jobs {
-		p.send(req)
+	for j := range p.jobs {
+		p.send(j.req)
+		p.bytes.Add(-j.size)
 	}
 }
 
-// enqueue hands req to a worker without blocking. It returns false, and counts a drop, when the queue is full or
-// the pool is closed.
-func (p *pool) enqueue(req *http.Request) bool {
+// enqueue hands req, whose buffered body is size bytes, to a worker without blocking. It returns false, and counts
+// a drop, when the queue is full, the byte budget would be exceeded, or the pool is closed.
+func (p *pool) enqueue(req *http.Request, size int64) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
@@ -51,10 +62,18 @@ func (p *pool) enqueue(req *http.Request) bool {
 		p.dropped.Add(1)
 		return false
 	}
+	// Reserve first and give the bytes back on failure. Two racing callers can each see the other's reservation
+	// and both drop; that errs on the side of using less memory, never more.
+	if p.bytes.Add(size) > p.maxBytes {
+		p.bytes.Add(-size)
+		p.dropped.Add(1)
+		return false
+	}
 	select {
-	case p.jobs <- req:
+	case p.jobs <- job{req: req, size: size}:
 		return true
 	default:
+		p.bytes.Add(-size)
 		p.dropped.Add(1)
 		return false
 	}

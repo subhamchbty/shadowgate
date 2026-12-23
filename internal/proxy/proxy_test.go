@@ -178,12 +178,13 @@ func TestGatewayMirrorsToShadow(t *testing.T) {
 	cfg := &config.Config{
 		Primary: config.URL{URL: mustParseURL(t, primary.URL)},
 		Shadow: &config.ShadowConfig{
-			URL:          config.URL{URL: mustParseURL(t, shadowUpstream.URL)},
-			SampleRate:   1,
-			Timeout:      time.Second,
-			MaxBodyBytes: 1024,
-			Workers:      1,
-			QueueSize:    10,
+			URL:            config.URL{URL: mustParseURL(t, shadowUpstream.URL)},
+			SampleRate:     1,
+			Timeout:        time.Second,
+			MaxBodyBytes:   1024,
+			Workers:        1,
+			QueueSize:      10,
+			MaxQueuedBytes: 1 << 20,
 		},
 		Timeouts: config.Timeouts{
 			Dial:           2 * time.Second,

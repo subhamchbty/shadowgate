@@ -36,12 +36,13 @@ func validConfig(t *testing.T) *Config {
 		Primary: URL{URL: primaryURL},
 		Canary:  &CanaryConfig{URL: URL{URL: canaryURL}, Weight: 50},
 		Shadow: &ShadowConfig{
-			URL:          URL{URL: shadowURL},
-			SampleRate:   0.5,
-			Timeout:      time.Second,
-			MaxBodyBytes: 1 << 20,
-			Workers:      4,
-			QueueSize:    100,
+			URL:            URL{URL: shadowURL},
+			SampleRate:     0.5,
+			Timeout:        time.Second,
+			MaxBodyBytes:   1 << 20,
+			Workers:        4,
+			QueueSize:      100,
+			MaxQueuedBytes: 8 << 20,
 		},
 		Timeouts: Timeouts{
 			Dial:           2 * time.Second,
@@ -83,6 +84,9 @@ func TestConfigValidate(t *testing.T) {
 		{name: "zero shadow timeout", mutate: func(c *Config) { c.Shadow.Timeout = 0 }, wantErrs: []string{"shadow timeout"}},
 		{name: "zero max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = 0 }},
 		{name: "negative max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = -1 }, wantErrs: []string{"max body bytes"}},
+		{name: "zero max queued bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = 0 }, wantErrs: []string{"max queued bytes must be greater than 0"}},
+		{name: "max queued bytes below max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes - 1 }, wantErrs: []string{"must be at least max body bytes"}},
+		{name: "max queued bytes equal to max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes }},
 		{name: "zero workers", mutate: func(c *Config) { c.Shadow.Workers = 0 }, wantErrs: []string{"shadow workers"}},
 		{name: "zero queue size", mutate: func(c *Config) { c.Shadow.QueueSize = 0 }, wantErrs: []string{"shadow queue size"}},
 
@@ -156,6 +160,7 @@ shadow:
   max_body_bytes: 1048576
   workers: 4
   queue_size: 100
+  max_queued_bytes: 8388608
   methods: ["GET", "PUT"]
 timeouts:
   dial: 2s
@@ -187,12 +192,13 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	wantShadow := ShadowConfig{
-		SampleRate:   0.5,
-		Timeout:      time.Second,
-		MaxBodyBytes: 1 << 20,
-		Workers:      4,
-		QueueSize:    100,
-		Methods:      []string{"GET", "PUT"},
+		SampleRate:     0.5,
+		Timeout:        time.Second,
+		MaxBodyBytes:   1 << 20,
+		Workers:        4,
+		QueueSize:      100,
+		MaxQueuedBytes: 8 << 20,
+		Methods:        []string{"GET", "PUT"},
 	}
 	if cfg.Shadow == nil {
 		t.Fatal("Shadow = nil, want a shadow config")

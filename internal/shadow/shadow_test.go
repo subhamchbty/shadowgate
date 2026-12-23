@@ -37,12 +37,13 @@ func shadowConfig(t *testing.T, rawURL string) *config.ShadowConfig {
 		t.Fatal(err)
 	}
 	return &config.ShadowConfig{
-		URL:          config.URL{URL: u},
-		SampleRate:   1,
-		Timeout:      time.Second,
-		MaxBodyBytes: 16,
-		Workers:      1,
-		QueueSize:    10,
+		URL:            config.URL{URL: u},
+		SampleRate:     1,
+		Timeout:        time.Second,
+		MaxBodyBytes:   16,
+		Workers:        1,
+		QueueSize:      10,
+		MaxQueuedBytes: 1 << 20,
 	}
 }
 
@@ -199,3 +200,32 @@ func TestSendTimesOut(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestMirrorRespectsByteBudget(t *testing.T) {
+	release := make(chan struct{})
+	got := make(chan string, 10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- string(b)
+		<-release
+	}))
+	defer srv.Close()
+
+	cfg := shadowConfig(t, srv.URL)
+	cfg.Methods = []string{"POST"}
+	cfg.MaxQueuedBytes = 16 // room for two 8-byte bodies
+	s := newShadower(cfg, srv.Client(), rand.Float64)
+
+	for range 3 {
+		s.Mirror(httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345678")))
+	}
+	close(release)
+	s.Close()
+
+	if n := len(got); n != 2 {
+		t.Errorf("shadow received %d requests, want 2", n)
+	}
+	if d := s.Dropped(); d != 1 {
+		t.Errorf("Dropped() = %d, want 1", d)
+	}
+}

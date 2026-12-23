@@ -10,6 +10,7 @@ shadow:
   max_body_bytes: 1048576
   workers: 8
   queue_size: 1000
+  max_queued_bytes: 67108864 # 64 MiB across all queued shadow bodies, instead of up to queue_size × max_body_bytes
 timeouts:
   dial: 2s
   tls_handshake: 2s

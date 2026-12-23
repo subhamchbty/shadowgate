@@ -10,10 +10,10 @@ import (
 
 func TestPoolRunsQueuedRequests(t *testing.T) {
 	var sent atomic.Int32
-	p := newPool(2, 10, func(*http.Request) { sent.Add(1) })
+	p := newPool(2, 10, 1<<20, func(*http.Request) { sent.Add(1) })
 
 	for range 5 {
-		if !p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil)) {
+		if !p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
 			t.Fatal("enqueue() = false, want true while the queue has room")
 		}
 	}
@@ -30,7 +30,7 @@ func TestPoolRunsQueuedRequests(t *testing.T) {
 func TestPoolDropsWhenFull(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
-	p := newPool(1, 1, func(*http.Request) {
+	p := newPool(1, 1, 1<<20, func(*http.Request) {
 		started <- struct{}{}
 		<-release
 	})
@@ -40,16 +40,16 @@ func TestPoolDropsWhenFull(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 
 	// The only worker picks up the first request and blocks; the second fills the queue.
-	if !p.enqueue(req) {
+	if !p.enqueue(req, 0) {
 		t.Fatal("first enqueue() = false, want true")
 	}
 	<-started
-	if !p.enqueue(req) {
+	if !p.enqueue(req, 0) {
 		t.Fatal("second enqueue() = false, want true")
 	}
 
 	done := make(chan bool)
-	go func() { done <- p.enqueue(req) }()
+	go func() { done <- p.enqueue(req, 0) }()
 	select {
 	case ok := <-done:
 		if ok {
@@ -66,13 +66,13 @@ func TestPoolDropsWhenFull(t *testing.T) {
 
 func TestPoolCloseWaitsForQueuedRequests(t *testing.T) {
 	var sent atomic.Int32
-	p := newPool(1, 10, func(*http.Request) {
+	p := newPool(1, 10, 1<<20, func(*http.Request) {
 		time.Sleep(10 * time.Millisecond)
 		sent.Add(1)
 	})
 
 	for range 3 {
-		p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil))
+		p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0)
 	}
 	p.close()
 
@@ -82,14 +82,51 @@ func TestPoolCloseWaitsForQueuedRequests(t *testing.T) {
 }
 
 func TestPoolEnqueueAfterClose(t *testing.T) {
-	p := newPool(1, 1, func(*http.Request) {})
+	p := newPool(1, 1, 1<<20, func(*http.Request) {})
 	p.close()
 	p.close() // a second close is a no-op
 
-	if p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil)) {
+	if p.enqueue(httptest.NewRequest(http.MethodGet, "/", nil), 0) {
 		t.Error("enqueue() after close = true, want false")
 	}
 	if got := p.dropped.Load(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
+	}
+}
+
+func TestPoolDropsOverByteBudget(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	p := newPool(1, 10, 10, func(*http.Request) {
+		select {
+		case started <- struct{}{}: // only the first request is waited for
+		default:
+		}
+		<-release
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+
+	// A request being sent still holds its body, so it counts against the budget.
+	if !p.enqueue(req, 6) {
+		t.Fatal("enqueue(6) = false, want true")
+	}
+	<-started
+	if !p.enqueue(req, 4) {
+		t.Fatal("enqueue(4) = false, want true: 6+4 is exactly the budget")
+	}
+	if p.enqueue(req, 1) {
+		t.Error("enqueue(1) = true, want false: the budget is used up although the queue has room")
+	}
+	if !p.enqueue(req, 0) {
+		t.Error("enqueue(0) = false, want true: a request without a body costs no budget")
+	}
+	if got := p.dropped.Load(); got != 1 {
+		t.Errorf("dropped = %d, want 1", got)
+	}
+
+	close(release)
+	p.close()
+	if got := p.bytes.Load(); got != 0 {
+		t.Errorf("bytes held after all requests finished = %d, want 0", got)
 	}
 }

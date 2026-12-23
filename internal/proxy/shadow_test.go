@@ -42,12 +42,13 @@ func shadowedConfig(t *testing.T, primaryURL, shadowURL string, shadowTimeout ti
 	return &config.Config{
 		Primary: config.URL{URL: mustParseURL(t, primaryURL)},
 		Shadow: &config.ShadowConfig{
-			URL:          config.URL{URL: mustParseURL(t, shadowURL)},
-			SampleRate:   1,
-			Timeout:      shadowTimeout,
-			MaxBodyBytes: 1024,
-			Workers:      workers,
-			QueueSize:    queue,
+			URL:            config.URL{URL: mustParseURL(t, shadowURL)},
+			SampleRate:     1,
+			Timeout:        shadowTimeout,
+			MaxBodyBytes:   1024,
+			Workers:        workers,
+			QueueSize:      queue,
+			MaxQueuedBytes: 1 << 20,
 		},
 		Timeouts: config.Timeouts{
 			Dial:           2 * time.Second,
