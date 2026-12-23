@@ -129,6 +129,10 @@ func TestConfigValidate(t *testing.T) {
 		{name: "zero write timeout", mutate: func(c *Config) { c.Timeouts.Write = 0 }, wantErrs: []string{"write timeout must be greater than 0"}},
 		{name: "shutdown timeout set", mutate: func(c *Config) { c.Timeouts.Shutdown = 10 * time.Second }},
 		{name: "negative shutdown timeout", mutate: func(c *Config) { c.Timeouts.Shutdown = -1 }, wantErrs: []string{"shutdown timeout must not be negative"}},
+		{name: "drain delay", mutate: func(c *Config) { c.Timeouts.DrainDelay = 5 * time.Second }},
+		{name: "negative drain delay", mutate: func(c *Config) { c.Timeouts.DrainDelay = -1 }, wantErrs: []string{"drain delay must not be negative"}},
+		{name: "drain delay as long as the default shutdown", mutate: func(c *Config) { c.Timeouts.DrainDelay = DefaultShutdownTimeout }, wantErrs: []string{"must be shorter than the shutdown timeout"}},
+		{name: "drain delay over the shutdown timeout", mutate: func(c *Config) { c.Timeouts.Shutdown, c.Timeouts.DrainDelay = 5*time.Second, 6*time.Second }, wantErrs: []string{"must be shorter than the shutdown timeout"}},
 
 		// Budget boundary: dial + TLS + response header is 6s in validConfig.
 		{name: "write timeout equal to budget", mutate: func(c *Config) { c.Timeouts.Write = 6 * time.Second }, wantErrs: []string{"must be greater than the sum"}},

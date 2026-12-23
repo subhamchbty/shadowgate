@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestMetricsServer(t *testing.T) {
 	reg.MustRegister(c)
 	c.Inc()
 
-	srv := httptest.NewServer(newMetricsServer(":0", reg).Handler)
+	srv := httptest.NewServer(newMetricsServer(":0", reg, func() bool { return true }).Handler)
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL + "/metrics")
@@ -225,5 +226,81 @@ func TestNewAppFailsOnBusyPort(t *testing.T) {
 	cfg.MetricsListen = busy.Addr().String()
 	if _, err := newApp(cfg, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("newApp() succeeded with the metrics port in use, want an error at startup")
+	}
+}
+
+func TestAppDrainsBeforeClosing(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	defer upstream.Close()
+	cfg := testAppConfig(t, upstream.URL)
+	cfg.Timeouts.DrainDelay = 500 * time.Millisecond
+
+	a, err := newApp(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan error, 1)
+	go func() { stopped <- a.run(ctx) }()
+
+	status := func(url string) int {
+		t.Helper()
+		resp, err := http.Get(url)
+		if err != nil {
+			return 0 // refused: the listener is closed
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	readyz := "http://" + a.metricsLn.Addr().String() + "/readyz"
+	proxied := "http://" + a.addr() + "/"
+
+	if got := status(readyz); got != http.StatusOK {
+		t.Fatalf("/readyz before shutdown = %d, want 200", got)
+	}
+	start := time.Now()
+	cancel()
+	// Wait for the drain to begin: /readyz turns 503 while the proxy keeps serving.
+	for status(readyz) != http.StatusServiceUnavailable {
+		if time.Since(start) > time.Second {
+			t.Fatal("/readyz did not report 503 after shutdown began")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := status(proxied); got != http.StatusOK {
+		t.Errorf("new request during the drain delay = %d, want 200: the listener must stay open", got)
+	}
+
+	if err := <-stopped; err != nil {
+		t.Errorf("run() = %v, want nil", err)
+	}
+	if d := time.Since(start); d < cfg.Timeouts.DrainDelay {
+		t.Errorf("shutdown took %v, want at least the drain delay %v", d, cfg.Timeouts.DrainDelay)
+	}
+	if got := status(proxied); got != 0 {
+		t.Errorf("request after shutdown = %d, want the connection refused", got)
+	}
+}
+
+func TestReadyz(t *testing.T) {
+	var ready atomic.Bool
+	ready.Store(true)
+	srv := httptest.NewServer(newMetricsServer(":0", prometheus.NewRegistry(), ready.Load).Handler)
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		ready bool
+		want  int
+	}{{true, http.StatusOK}, {false, http.StatusServiceUnavailable}} {
+		ready.Store(tc.ready)
+		resp, err := http.Get(srv.URL + "/readyz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("/readyz with ready=%v = %d, want %d", tc.ready, resp.StatusCode, tc.want)
+		}
 	}
 }

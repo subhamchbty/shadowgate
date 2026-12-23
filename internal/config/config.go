@@ -157,9 +157,14 @@ type Timeouts struct {
 	TLSHandshake   time.Duration `yaml:"tls_handshake"`
 	ResponseHeader time.Duration `yaml:"response_header"`
 	Write          time.Duration `yaml:"write"`
-	// Shutdown is how long a graceful shutdown may take in all: finishing requests in flight, then draining the
-	// shadow queue. Left out, it is DefaultShutdownTimeout.
+	// Shutdown is how long a graceful shutdown may take in all: the drain delay, finishing requests in flight,
+	// then draining the shadow queue. Left out, it is DefaultShutdownTimeout.
 	Shutdown time.Duration `yaml:"shutdown"`
+	// DrainDelay is how long, once shutdown starts, the gateway keeps serving normally while /readyz reports 503,
+	// before it closes its listener. Load balancers and orchestrators take a few seconds to stop sending new
+	// connections after a process is told to stop; without the delay those connections are refused. It counts
+	// toward Shutdown. Left out, it is 0 and the listener closes at once.
+	DrainDelay time.Duration `yaml:"drain_delay"`
 }
 
 // DefaultShutdownTimeout is the shutdown limit when none is configured. It is under the 30s grace period
@@ -222,6 +227,11 @@ func (c *Config) Validate() error {
 	}
 	if c.Timeouts.Shutdown < 0 {
 		errs = append(errs, errors.New("shutdown timeout must not be negative"))
+	}
+	if c.Timeouts.DrainDelay < 0 {
+		errs = append(errs, errors.New("drain delay must not be negative"))
+	} else if c.Timeouts.DrainDelay > 0 && c.Timeouts.DrainDelay >= c.Timeouts.ShutdownTimeout() {
+		errs = append(errs, fmt.Errorf("drain delay %s must be shorter than the shutdown timeout %s, which includes it", c.Timeouts.DrainDelay, c.Timeouts.ShutdownTimeout()))
 	}
 	// If both deadlines fire at the same instant, it's a race whether the client gets a 502 or an empty reply
 	budget := c.Timeouts.Dial + c.Timeouts.TLSHandshake + c.Timeouts.ResponseHeader

@@ -139,12 +139,12 @@ Both are static binaries on distroless, running as a non-root user. Mount a dire
 | Key                   | Purpose                                                                               |
 |-----------------------|---------------------------------------------------------------------------------------|
 | `listen`              | Proxy address.                                                                        |
-| `metrics_listen`      | Address for `/metrics`. Kept separate, so a `/metrics` request on the proxy is proxied. |
+| `metrics_listen`      | Address for `/metrics` and `/readyz`. Kept separate, so those paths on the proxy are proxied. |
 | `primary`             | URL of the current version.                                                           |
 | `canary`              | `url`, `weight` (percent of traffic) and an optional `breaker`.                       |
 | `shadow`              | `url`, `sample_percent`, `methods`, queue sizing, `compare` settings and an optional `breaker`. |
 | `shadow.compare`      | How much of each body to compare, `ignore_fields` (patterns with `*` and `[*]`) and `log_values`. |
-| `timeouts`            | Dial, TLS handshake, response header, write and `shutdown`.                           |
+| `timeouts`            | Dial, TLS handshake, response header, write, `shutdown` and `drain_delay`.            |
 
 Field values never appear in mismatch logs unless `shadow.compare.log_values` is on, since bodies can hold personal
 data. Query values are left out of logs for the same reason.
@@ -158,9 +158,13 @@ data. Query values are left out of logs for the same reason.
   - **Restart only:** everything else, such as listen addresses, timeouts and the shadow's queue sizing. These are
     logged as a warning.
   - **Breakers:** a breaker whose upstream URL or settings changed starts over, closed.
-- **SIGTERM / SIGINT** stops accepting connections, lets requests in flight finish, drains the shadow queue, then
-  stops the metrics server. All of this happens within `timeouts.shutdown` (25s by default). A second Ctrl-C exits
-  at once.
+- **SIGTERM / SIGINT** shuts down gracefully, all within `timeouts.shutdown` (25s by default):
+  1. `/readyz` on the metrics listener turns from 200 to 503, and the proxy keeps serving for `timeouts.drain_delay`.
+     That gives load balancers time to stop sending new connections, which would otherwise be refused.
+  2. The listener closes and requests in flight finish.
+  3. The shadow queue drains, and the metrics server stops.
+
+  A second Ctrl-C exits at once.
 
 ## Metrics
 

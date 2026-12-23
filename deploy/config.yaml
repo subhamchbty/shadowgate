@@ -38,3 +38,4 @@ timeouts:
   response_header: 10s
   write: 30s
   shutdown: 25s
+  drain_delay: 5s # /readyz reports 503 for 5s before the listener closes

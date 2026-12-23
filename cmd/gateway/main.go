@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -81,6 +82,7 @@ type app struct {
 	ln        net.Listener
 	metrics   *http.Server // nil without metrics_listen
 	metricsLn net.Listener
+	draining  atomic.Bool // set when shutdown starts; /readyz then reports 503
 }
 
 // newApp builds the gateway and opens its listeners. Opening them here, before anything is served, makes a port
@@ -110,7 +112,7 @@ func newApp(cfg *config.Config, logger *slog.Logger) (*app, error) {
 		return nil, err
 	}
 	if cfg.MetricsListen != "" {
-		a.metrics = newMetricsServer(cfg.MetricsListen, reg)
+		a.metrics = newMetricsServer(cfg.MetricsListen, reg, func() bool { return !a.draining.Load() })
 		if a.metricsLn, err = net.Listen("tcp", cfg.MetricsListen); err != nil {
 			a.ln.Close()
 			g.Close()
@@ -143,10 +145,23 @@ func (a *app) run(ctx context.Context) error {
 	case err = <-errc:
 		a.log.Error("server failed, shutting down", slog.String("error", err.Error()))
 	}
-	return errors.Join(err, a.shutdown())
+
+	// One deadline for the whole shutdown, drain delay included.
+	sctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeouts.ShutdownTimeout())
+	defer cancel()
+	a.draining.Store(true)
+	// After a server failure there is nothing to keep serving, so the delay is skipped.
+	if d := a.cfg.Timeouts.DrainDelay; d > 0 && err == nil {
+		a.log.Info("draining: /readyz reports 503, still serving", slog.String("for", d.String()))
+		select {
+		case <-time.After(d):
+		case <-sctx.Done():
+		}
+	}
+	return errors.Join(err, a.shutdown(sctx))
 }
 
-// shutdown stops the gateway in order, all within the shutdown timeout:
+// shutdown stops the gateway in order, within ctx (the rest of the shutdown timeout):
 //
 //  1. The proxy server stops accepting connections and waits for requests in flight. Each queues its shadow copy
 //     as it finishes, so this must come before the shadow queue is drained.
@@ -156,10 +171,7 @@ func (a *app) run(ctx context.Context) error {
 //
 // Upgraded connections (WebSockets) are not waited for: http.Server.Shutdown does not track hijacked connections,
 // and they end when the process exits.
-func (a *app) shutdown() error {
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeouts.ShutdownTimeout())
-	defer cancel()
-
+func (a *app) shutdown(ctx context.Context) error {
 	var errs []error
 	if err := a.server.Shutdown(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("finish requests in flight: %w", err))
@@ -199,11 +211,20 @@ func reloadOnSignal(sig <-chan os.Signal, path string, g reloader, log *slog.Log
 	}
 }
 
-// newMetricsServer serves /metrics on its own address. Keeping it off the proxy's listener means a request for
-// /metrics on the gateway is always proxied like any other path, and the metrics can be exposed only internally.
-func newMetricsServer(addr string, reg *prometheus.Registry) *http.Server {
+// newMetricsServer serves /metrics and /readyz on their own address. Keeping them off the proxy's listener means a
+// request for either on the gateway is always proxied like any other path, and they can be exposed only
+// internally. /readyz answers 200 while ready() is true and 503 once it is false (the gateway is draining), so a
+// load balancer stops sending new connections before the listener closes.
+func newMetricsServer(addr string, reg *prometheus.Registry, ready func() bool) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !ready() {
+			http.Error(w, "draining", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok\n"))
+	})
 	return &http.Server{
 		Addr:              addr,
 		Handler:           mux,
