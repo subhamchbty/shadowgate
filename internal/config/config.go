@@ -142,7 +142,9 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	if s.URL.URL == nil {
 		errs = append(errs, errors.New("shadow URL is required"))
 	} else {
-		// Mirroring to an upstream that already serves live traffic would send it every request twice.
+		// Mirroring to an upstream that already serves live traffic would send it every request twice. This is only a
+		// guard against copy-paste mistakes: it compares the URLs as written, so the same server reached another way
+		// (localhost and 127.0.0.1, a trailing slash, a DNS alias, a load balancer in front) is not caught.
 		if c.Primary.URL != nil && s.URL.String() == c.Primary.URL.String() {
 			errs = append(errs, errors.New("shadow URL must differ from the primary URL"))
 		}
