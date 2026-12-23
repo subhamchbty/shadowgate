@@ -48,6 +48,7 @@ func TestObserveComparison(t *testing.T) {
 			result: ResultMismatch, mismatches: map[string]float64{"status": 1, "body": 1}},
 		{name: "error", report: diff.Report{Skipped: diff.SkipShadowError}, result: ResultError},
 		{name: "truncated, equal status", report: diff.Report{Skipped: diff.SkipTruncated, PrimaryStatus: 200, ShadowStatus: 200}, result: ResultTruncated},
+		{name: "body disabled, equal status", report: diff.Report{Skipped: diff.SkipBodyDisabled, PrimaryStatus: 200, ShadowStatus: 200}, result: ResultBodyDisabled},
 		{name: "truncated, status differs", report: diff.Report{Skipped: diff.SkipTruncated, PrimaryStatus: 200, ShadowStatus: 404}, result: ResultMismatch,
 			mismatches: map[string]float64{"status": 1}},
 	}
@@ -56,7 +57,7 @@ func TestObserveComparison(t *testing.T) {
 			m := New(prometheus.NewRegistry())
 			m.ObserveComparison(tc.report, 5*time.Millisecond)
 
-			for _, result := range []string{ResultMatch, ResultMismatch, ResultError, ResultTruncated} {
+			for _, result := range []string{ResultMatch, ResultMismatch, ResultError, ResultTruncated, ResultBodyDisabled} {
 				want := 0.0
 				if result == tc.result {
 					want = 1

@@ -187,7 +187,7 @@ func (s *ShadowConfig) validate(c *Config) []error {
 	if s.MaxBodyBytes < 0 {
 		errs = append(errs, fmt.Errorf("shadow max body bytes must not be negative, got %d", s.MaxBodyBytes))
 	}
-	if _, err := diff.New(s.Compare.IgnoreFields); err != nil {
+	if _, err := diff.New(diff.Options{Ignore: s.Compare.IgnoreFields}); err != nil {
 		errs = append(errs, fmt.Errorf("shadow compare ignore fields: %w", err))
 	}
 	if s.Compare.MaxBodyBytes < 0 {

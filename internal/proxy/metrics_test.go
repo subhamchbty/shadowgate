@@ -62,7 +62,7 @@ func TestGatewayMetrics(t *testing.T) {
 # HELP shadowgate_requests_total Requests proxied, by upstream (primary or canary) and status code returned to the client.
 # TYPE shadowgate_requests_total counter
 shadowgate_requests_total{code="200",upstream="primary"} 1
-# HELP shadowgate_shadow_comparisons_total Shadow responses compared with the primary's, by result: match, mismatch, error (a side gave no response) or truncated (statuses equal, bodies not compared).
+# HELP shadowgate_shadow_comparisons_total Shadow responses compared with the primary's, by result: match, mismatch, error (a side gave no response), truncated (statuses equal, a body was cut off) or body_disabled (statuses equal, body comparison turned off).
 # TYPE shadowgate_shadow_comparisons_total counter
 shadowgate_shadow_comparisons_total{result="mismatch"} 1
 # HELP shadowgate_shadow_mismatches_total Shadow mismatches by kind: status or body. One comparison can count as both.

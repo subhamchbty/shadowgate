@@ -51,7 +51,8 @@ type analyzer struct {
 }
 
 func newAnalyzer(cfg config.CompareConfig, log *slog.Logger, m *metrics.Metrics) (*analyzer, error) {
-	cmp, err := diff.New(cfg.IgnoreFields)
+	// With no body kept (max_body_bytes 0), bodies are reported as not compared rather than as truncated.
+	cmp, err := diff.New(diff.Options{Ignore: cfg.IgnoreFields, SkipBodies: cfg.MaxBodyBytes == 0})
 	if err != nil {
 		return nil, err
 	}
@@ -82,8 +83,8 @@ func (a *analyzer) handle(r shadow.Result) {
 		slog.Int("shadow_status", report.ShadowStatus),
 		slog.Float64("latency_delta_ms", float64(report.LatencyDelta.Microseconds())/1000),
 	)
-	if report.Skipped == diff.SkipTruncated {
-		attrs = append(attrs, slog.Bool("body_compared", false))
+	if report.Skipped == diff.SkipTruncated || report.Skipped == diff.SkipBodyDisabled {
+		attrs = append(attrs, slog.String("body_skipped", report.Skipped))
 	}
 	if len(report.Fields) > 0 {
 		attrs = append(attrs, slog.Any("fields", a.fields(report.Fields)))

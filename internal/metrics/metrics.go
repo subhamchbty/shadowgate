@@ -15,10 +15,11 @@ const namespace = "shadowgate"
 
 // Comparison results, the values of the result label of shadow_comparisons_total.
 const (
-	ResultMatch     = "match"
-	ResultMismatch  = "mismatch"
-	ResultError     = "error"     // one side gave no response, so nothing was compared
-	ResultTruncated = "truncated" // statuses are equal but a body was not kept whole, so bodies were not compared
+	ResultMatch        = "match"
+	ResultMismatch     = "mismatch"
+	ResultError        = "error"         // one side gave no response, so nothing was compared
+	ResultTruncated    = "truncated"     // statuses are equal but a body was not kept whole, so bodies were not compared
+	ResultBodyDisabled = "body_disabled" // statuses are equal and body comparison is turned off
 )
 
 // Metrics records the gateway's metrics. A nil *Metrics records nothing, so code paths without metrics (tests)
@@ -48,7 +49,7 @@ func New(reg prometheus.Registerer) *Metrics {
 		comparisons: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "shadow_comparisons_total",
-			Help:      "Shadow responses compared with the primary's, by result: match, mismatch, error (a side gave no response) or truncated (statuses equal, bodies not compared).",
+			Help:      "Shadow responses compared with the primary's, by result: match, mismatch, error (a side gave no response), truncated (statuses equal, a body was cut off) or body_disabled (statuses equal, body comparison turned off).",
 		}, []string{"result"}),
 		mismatches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace,
@@ -88,6 +89,8 @@ func (m *Metrics) ObserveComparison(r diff.Report, shadowLatency time.Duration) 
 		m.comparisons.WithLabelValues(ResultMismatch).Inc()
 	case r.Skipped == diff.SkipTruncated:
 		m.comparisons.WithLabelValues(ResultTruncated).Inc()
+	case r.Skipped == diff.SkipBodyDisabled:
+		m.comparisons.WithLabelValues(ResultBodyDisabled).Inc()
 	default:
 		m.comparisons.WithLabelValues(ResultMatch).Inc()
 	}

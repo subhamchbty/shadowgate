@@ -55,7 +55,7 @@ func result(primaryStatus int, primaryBody string, shadowStatus int, shadowBody 
 }
 
 func TestAnalyzerLogsMismatch(t *testing.T) {
-	a, buf := newTestAnalyzer(t, config.CompareConfig{IgnoreFields: []string{"version"}})
+	a, buf := newTestAnalyzer(t, config.CompareConfig{MaxBodyBytes: 1024, IgnoreFields: []string{"version"}})
 
 	a.handle(result(200, `{"version":"v1","name":"Ann","id":1}`, 503, `{"version":"v2","id":1}`))
 
@@ -87,7 +87,7 @@ func TestAnalyzerLogsMismatch(t *testing.T) {
 }
 
 func TestAnalyzerLogsValuesWhenEnabled(t *testing.T) {
-	a, buf := newTestAnalyzer(t, config.CompareConfig{LogValues: true})
+	a, buf := newTestAnalyzer(t, config.CompareConfig{MaxBodyBytes: 1024, LogValues: true})
 
 	long := strings.Repeat("x", 300)
 	a.handle(result(200, `{"name":"Ann","bio":"`+long+`"}`, 200, `{"name":"Bob","bio":"y"}`))
@@ -103,7 +103,7 @@ func TestAnalyzerLogsValuesWhenEnabled(t *testing.T) {
 }
 
 func TestAnalyzerQuietWhenEqual(t *testing.T) {
-	a, buf := newTestAnalyzer(t, config.CompareConfig{})
+	a, buf := newTestAnalyzer(t, config.CompareConfig{MaxBodyBytes: 1024})
 
 	a.handle(result(200, `{"a":1}`, 200, `{"a":1.0}`))
 
@@ -175,5 +175,18 @@ func TestGatewayRequestIDReachesEveryone(t *testing.T) {
 				t.Errorf("ID = %q, client sent %q; kept = %v, want %v", primaryID, tc.clientID, got, tc.keep)
 			}
 		})
+	}
+}
+
+func TestAnalyzerBodyDisabled(t *testing.T) {
+	a, buf := newTestAnalyzer(t, config.CompareConfig{MaxBodyBytes: 0})
+	r := result(200, "", 503, "")
+	r.Primary.Truncated, r.Shadow.Truncated = true, true // what the capture reports when no body is kept
+
+	a.handle(r)
+
+	lines := logLines(t, buf)
+	if len(lines) != 1 || lines[0]["body_skipped"] != "body_disabled" {
+		t.Errorf("logged %v, want one mismatch with body_skipped body_disabled", lines)
 	}
 }

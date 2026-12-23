@@ -95,7 +95,7 @@ func TestCompareBodies(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := New(tc.ignore)
+			c, err := New(Options{Ignore: tc.ignore})
 			if err != nil {
 				t.Fatal(err)
 			}

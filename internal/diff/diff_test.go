@@ -10,7 +10,7 @@ import (
 
 func mustNew(t *testing.T, ignore ...string) *Comparator {
 	t.Helper()
-	c, err := New(ignore)
+	c, err := New(Options{Ignore: ignore})
 	if err != nil {
 		t.Fatalf("New(%q) error = %v", ignore, err)
 	}
@@ -92,9 +92,26 @@ func TestCompareSkips(t *testing.T) {
 	}
 }
 
+func TestCompareSkipBodies(t *testing.T) {
+	c, err := New(Options{SkipBodies: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := c.Compare(side(200, `{"a":1}`), side(200, `{"a":2}`))
+	if r.Skipped != SkipBodyDisabled || r.Mismatch() {
+		t.Errorf("Report = %+v, want Skipped %q and no mismatch", r, SkipBodyDisabled)
+	}
+	// Statuses are still compared, and body_disabled wins over truncated: the bodies were never meant to be kept.
+	r = c.Compare(side(200, ""), Side{Status: 500, Truncated: true})
+	if r.Skipped != SkipBodyDisabled || !r.StatusMismatch() {
+		t.Errorf("Report = %+v, want Skipped %q and a status mismatch", r, SkipBodyDisabled)
+	}
+}
+
 func TestNewRejectsBadPatterns(t *testing.T) {
 	for _, bad := range []string{"", "a..b", "items[", "items[x]", "items[-1]", "items[0]x", ".a", "a[*]b", "[x]"} {
-		if _, err := New([]string{bad}); err == nil {
+		if _, err := New(Options{Ignore: []string{bad}}); err == nil {
 			t.Errorf("New(%q) error = nil, want an error", bad)
 		}
 	}

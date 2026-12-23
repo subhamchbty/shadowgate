@@ -47,6 +47,7 @@ const (
 	SkipPrimaryError = "primary_error" // the primary gave no response; nothing is compared
 	SkipShadowError  = "shadow_error"  // the shadow gave no response; nothing is compared
 	SkipTruncated    = "truncated"     // a body was not kept whole; status and latency are still compared
+	SkipBodyDisabled = "body_disabled" // body comparison is turned off; status and latency are still compared
 )
 
 // Report is the outcome of one comparison.
@@ -72,14 +73,21 @@ func (r Report) Mismatch() bool { return r.StatusMismatch() || r.BodyMismatch() 
 
 // Comparator compares responses, leaving out the ignored fields.
 type Comparator struct {
-	ignore []Pattern
+	ignore     []Pattern
+	skipBodies bool
 }
 
-// New returns a Comparator that leaves out the fields named by the ignore patterns (see ParsePattern).
-func New(ignore []string) (*Comparator, error) {
-	c := &Comparator{}
+// Options configures a Comparator.
+type Options struct {
+	Ignore     []string // fields left out of the body comparison (see ParsePattern)
+	SkipBodies bool     // compare status and latency only, reporting SkipBodyDisabled
+}
+
+// New returns a Comparator for opts.
+func New(opts Options) (*Comparator, error) {
+	c := &Comparator{skipBodies: opts.SkipBodies}
 	var errs []error
-	for _, s := range ignore {
+	for _, s := range opts.Ignore {
 		p, err := ParsePattern(s)
 		if err != nil {
 			errs = append(errs, err)
@@ -103,6 +111,10 @@ func (c *Comparator) Compare(primary, shadow Side) Report {
 		PrimaryStatus: primary.Status,
 		ShadowStatus:  shadow.Status,
 		LatencyDelta:  shadow.Latency - primary.Latency,
+	}
+	if c.skipBodies {
+		r.Skipped = SkipBodyDisabled
+		return r
 	}
 	if primary.Truncated || shadow.Truncated {
 		r.Skipped = SkipTruncated
