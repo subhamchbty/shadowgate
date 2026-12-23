@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"context"
-	"log"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -23,6 +22,7 @@ import (
 type Gateway struct {
 	router  *router
 	metrics *metrics.Metrics // nil records nothing
+	log     *slog.Logger
 	proxy   *httputil.ReverseProxy
 	shadow  *shadow.Shadower // nil when no shadow is configured
 }
@@ -39,6 +39,7 @@ func New(cfg *config.Config, log *slog.Logger, reg prometheus.Registerer) (*Gate
 		onResult = a.handle
 	}
 	g := newGateway(cfg, rand.IntN, onResult, m)
+	g.log = log
 	if g.shadow != nil {
 		metrics.RegisterShadow(reg, g.shadow)
 	}
@@ -62,6 +63,7 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 	g := &Gateway{
 		router:  &router{cfg: cfg, intN: intN},
 		metrics: m,
+		log:     slog.Default(),
 		proxy: &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(upstreamFrom(pr.In.Context()).url)
@@ -76,23 +78,33 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 				}
 				return nil
 			},
-			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-				if p := pendingFrom(r.Context()); p != nil {
-					p.CaptureError(err)
-				}
-				// The same as the reverse proxy's default handler.
-				log.Printf("http: proxy error: %v", err)
-				w.WriteHeader(http.StatusBadGateway)
-			},
 			Transport: transport,
 		},
 	}
+	g.proxy.ErrorHandler = g.proxyError
 
 	if cfg.Shadow != nil {
 		g.shadow = shadow.New(cfg.Shadow, cfg.Timeouts, onResult)
 	}
 
 	return g
+}
+
+// proxyError answers 502 when the upstream gave no usable response, as the reverse proxy's default handler does,
+// but logs with the request ID so the error can be tied to the request, its shadow and its mismatch line.
+// r is the outgoing request, so its URL is the upstream's.
+func (g *Gateway) proxyError(w http.ResponseWriter, r *http.Request, err error) {
+	if p := pendingFrom(r.Context()); p != nil {
+		p.CaptureError(err)
+	}
+	g.log.LogAttrs(r.Context(), slog.LevelError, "proxy error",
+		slog.String("request_id", r.Header.Get(RequestIDHeader)),
+		slog.String("upstream", upstreamFrom(r.Context()).name),
+		slog.String("method", r.Method),
+		slog.String("url", r.URL.String()),
+		slog.String("error", err.Error()),
+	)
+	w.WriteHeader(http.StatusBadGateway)
 }
 
 type ctxKey int

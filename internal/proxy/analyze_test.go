@@ -190,3 +190,34 @@ func TestAnalyzerBodyDisabled(t *testing.T) {
 		t.Errorf("logged %v, want one mismatch with body_skipped body_disabled", lines)
 	}
 }
+
+func TestProxyErrorIsLoggedWithRequestID(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	downURL := down.URL
+	down.Close()
+
+	cfg := captureConfig(t, downURL, downURL+"/shadow")
+	cfg.Shadow = nil
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
+	defer g.Close()
+	var buf bytes.Buffer
+	g.log = slog.New(slog.NewJSONHandler(&buf, nil))
+
+	req := httptest.NewRequest(http.MethodGet, "/users/1", nil)
+	req.Header.Set(RequestIDHeader, "req-502")
+	rec := httptest.NewRecorder()
+	g.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502", rec.Code)
+	}
+	lines := logLines(t, &buf)
+	if len(lines) != 1 {
+		t.Fatalf("logged %d lines, want 1", len(lines))
+	}
+	l := lines[0]
+	if l["level"] != "ERROR" || l["msg"] != "proxy error" || l["request_id"] != "req-502" || l["upstream"] != "primary" ||
+		l["url"] != downURL+"/users/1" || !strings.Contains(l["error"].(string), "connection refused") {
+		t.Errorf("logged %v, want an ERROR proxy error line with request_id, upstream, url and error", l)
+	}
+}
