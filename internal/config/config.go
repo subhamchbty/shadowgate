@@ -255,6 +255,11 @@ func (c *Config) Warnings() []string {
 	if left := c.Timeouts.ShutdownTimeout() - c.Timeouts.DrainDelay; left < c.Timeouts.Write {
 		w = append(w, fmt.Sprintf("shutdown timeout leaves %s for requests in flight after the drain delay, less than the write timeout %s: a slow request can be cut off during shutdown", left, c.Timeouts.Write))
 	}
+	// /readyz lives on the metrics listener. Without it nothing reports the drain, and the delay only helps where
+	// the balancer stops routing on its own when the process is told to stop (a Kubernetes endpoint, for one).
+	if c.Timeouts.DrainDelay > 0 && c.MetricsListen == "" {
+		w = append(w, fmt.Sprintf("drain delay %s is set but metrics_listen is not, so there is no /readyz to report draining", c.Timeouts.DrainDelay))
+	}
 	return w
 }
 

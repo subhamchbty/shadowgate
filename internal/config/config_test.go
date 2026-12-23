@@ -315,9 +315,16 @@ func TestWarnings(t *testing.T) {
 	if w := c.Warnings(); len(w) != 0 {
 		t.Errorf("Warnings() = %v, want none", w)
 	}
+	c.MetricsListen = ":9090"
 	c.Timeouts.DrainDelay = 20 * time.Second // leaves 5s
 	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], "less than the write timeout") {
 		t.Errorf("Warnings() = %v, want one about the write timeout", w)
+	}
+
+	c.Timeouts.DrainDelay = 5 * time.Second
+	c.MetricsListen = ""
+	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], "no /readyz to report draining") {
+		t.Errorf("Warnings() = %v, want one about the missing /readyz", w)
 	}
 }
 
