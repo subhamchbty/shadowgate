@@ -116,9 +116,8 @@ func (s *Shadower) send(req *http.Request) {
 	io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 }
 
-// Dropped reports how many shadow requests were discarded because the queue was as deep as is useful or its byte
-// budget was full. A dropped
-// request's body was never read for the shadow.
+// Dropped reports how many shadow requests were discarded because the queue was as deep as is useful, its byte
+// budget was full, or the Shadower was closed. A dropped request's body was never read for the shadow.
 func (s *Shadower) Dropped() uint64 { return s.pool.dropped.Load() }
 
 // Expired reports how many shadow requests were skipped because they waited in the queue longer than the
