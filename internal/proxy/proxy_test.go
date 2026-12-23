@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,19 +84,23 @@ func TestResolveWeightedUpstream(t *testing.T) {
 				Canary:  tc.canary,
 			}
 
-			r := &router{
-				cfg: cfg,
-				intN: func(n int) int {
-					if n != 100 {
-						t.Errorf("intN called with %d, want 100", n)
-					}
-					return tc.roll
-				},
-			}
+			r := newRouter(cfg, func(n int) int {
+				if n != 100 {
+					t.Errorf("intN called with %d, want 100", n)
+				}
+				return tc.roll
+			}, nil)
 
-			got := r.resolveWeightedUpstream()
-			if got != tc.want {
-				t.Errorf("resolveWeightedUpstream() = %v, want %v", got, tc.want)
+			got := r.pick()
+			if got.url != tc.want {
+				t.Errorf("pick() = %v, want %v", got.url, tc.want)
+			}
+			wantName := primaryName
+			if tc.want == canaryURL {
+				wantName = canaryName
+			}
+			if got.name != wantName {
+				t.Errorf("pick() name = %q, want %q", got.name, wantName)
 			}
 		})
 	}
@@ -146,7 +151,7 @@ func TestProxyRoutesToSelectedUpstream(t *testing.T) {
 					t.Errorf("intN called with %d, want 100", n)
 				}
 				return tc.roll
-			})
+			}, nil, nil)
 
 			req := httptest.NewRequest("GET", "/test", nil)
 			rec := httptest.NewRecorder()
@@ -194,7 +199,7 @@ func TestGatewayMirrorsToShadow(t *testing.T) {
 			Write:          10 * time.Second,
 		},
 	}
-	g := newGateway(cfg, func(int) int { return 0 })
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
 	defer g.Close()
 
 	rec := httptest.NewRecorder()
@@ -210,5 +215,83 @@ func TestGatewayMirrorsToShadow(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("shadow received nothing")
+	}
+}
+
+func TestRouterSetReplacesRoutes(t *testing.T) {
+	primaryURL := mustParseURL(t, "http://localhost:9001")
+	canaryURL := mustParseURL(t, "http://localhost:9002")
+	otherURL := mustParseURL(t, "http://localhost:9004")
+
+	r := newRouter(&config.Config{Primary: config.URL{URL: primaryURL}}, func(int) int { return 0 }, nil)
+	if got := r.pick(); got.name != primaryName {
+		t.Fatalf("before set: pick() = %q, want %q", got.name, primaryName)
+	}
+
+	r.set(&config.Config{
+		Primary: config.URL{URL: otherURL},
+		Canary:  &config.CanaryConfig{URL: config.URL{URL: canaryURL}, Weight: 100},
+	})
+	if got := r.pick(); got.name != canaryName || got.url != canaryURL {
+		t.Errorf("after adding a canary: pick() = %q %v, want %q %v", got.name, got.url, canaryName, canaryURL)
+	}
+
+	r.set(&config.Config{Primary: config.URL{URL: otherURL}})
+	if got := r.pick(); got.name != primaryName || got.url != otherURL {
+		t.Errorf("after removing the canary: pick() = %q %v, want %q %v", got.name, got.url, primaryName, otherURL)
+	}
+}
+
+func TestGatewayReloadSwitchesUpstream(t *testing.T) {
+	primary := newFakeUpstreamServer(t, "primary")
+	defer primary.Close()
+	canary := newFakeUpstreamServer(t, "canary")
+	defer canary.Close()
+
+	cfg := &config.Config{
+		Primary:  config.URL{URL: mustParseURL(t, primary.URL)},
+		Timeouts: config.Timeouts{Dial: time.Second, TLSHandshake: time.Second, ResponseHeader: time.Second, Write: 5 * time.Second},
+	}
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
+	defer g.Close()
+
+	serve := func() string {
+		rec := httptest.NewRecorder()
+		g.ServeHTTP(rec, httptest.NewRequest("GET", "/test", nil))
+		return rec.Body.String()
+	}
+	if got := serve(); got != "primary" {
+		t.Fatalf("before reload: got %q, want primary", got)
+	}
+
+	next := *cfg
+	next.Canary = &config.CanaryConfig{URL: config.URL{URL: mustParseURL(t, canary.URL)}, Weight: 100}
+	g.Reload(&next)
+	if got := serve(); got != "canary" {
+		t.Errorf("after reload: got %q, want canary", got)
+	}
+}
+
+func TestGatewayReloadReportsRestartOnlyChanges(t *testing.T) {
+	primary := newFakeUpstreamServer(t, "primary")
+	defer primary.Close()
+
+	cfg := &config.Config{
+		Listen:   ":8080",
+		Primary:  config.URL{URL: mustParseURL(t, primary.URL)},
+		Timeouts: config.Timeouts{Dial: time.Second, TLSHandshake: time.Second, ResponseHeader: time.Second, Write: 5 * time.Second},
+	}
+	g := newGateway(cfg, func(int) int { return 0 }, nil, nil)
+	defer g.Close()
+
+	next := *cfg
+	next.Listen = ":8081"
+	next.Timeouts.Dial = 2 * time.Second
+	if got := g.Reload(&next); !slices.Equal(got, []string{"listen", "timeouts"}) {
+		t.Errorf("Reload() = %v, want [listen timeouts]", got)
+	}
+	// Compared with the config the gateway started with, so the warning repeats until the gateway is restarted.
+	if got := g.Reload(&next); !slices.Equal(got, []string{"listen", "timeouts"}) {
+		t.Errorf("second Reload() = %v, want [listen timeouts]", got)
 	}
 }

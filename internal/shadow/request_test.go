@@ -105,3 +105,34 @@ func TestNewRequestWithoutBody(t *testing.T) {
 		t.Errorf("Body = %v, ContentLength = %d, want http.NoBody and 0", out.Body, out.ContentLength)
 	}
 }
+
+func TestIsUpgrade(t *testing.T) {
+	cases := []struct {
+		name       string
+		connection []string
+		upgrade    string
+		want       bool
+	}{
+		{name: "websocket handshake", connection: []string{"Upgrade"}, upgrade: "websocket", want: true},
+		{name: "token among others, any case", connection: []string{"keep-alive, upgrade"}, upgrade: "websocket", want: true},
+		{name: "token in a second Connection header", connection: []string{"keep-alive", "Upgrade"}, upgrade: "h2c", want: true},
+		{name: "Upgrade without the Connection token", connection: []string{"keep-alive"}, upgrade: "websocket"},
+		{name: "Upgrade and no Connection", upgrade: "websocket"},
+		{name: "Connection token without Upgrade", connection: []string{"Upgrade"}},
+		{name: "token as part of a longer word", connection: []string{"upgrade-insecure"}, upgrade: "websocket"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := http.Header{}
+			for _, c := range tc.connection {
+				h.Add("Connection", c)
+			}
+			if tc.upgrade != "" {
+				h.Set("Upgrade", tc.upgrade)
+			}
+			if got := isUpgrade(h); got != tc.want {
+				t.Errorf("isUpgrade(%v) = %v, want %v", h, got, tc.want)
+			}
+		})
+	}
+}

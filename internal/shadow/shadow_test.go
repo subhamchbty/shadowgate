@@ -9,10 +9,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/subhamchbty/shadowgate/internal/config"
+	"github.com/subhamchbty/shadowgate/internal/resilience"
 )
 
 type received struct {
@@ -53,10 +55,10 @@ func TestMirror(t *testing.T) {
 	srv, got := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Methods = []string{"POST"}
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader("payload"))
-	s.Mirror(req)
+	mirror(s, req)
 	s.Close()
 
 	select {
@@ -94,11 +96,11 @@ func TestMirrorSkips(t *testing.T) {
 			srv, got := newShadowServer(t)
 			cfg := shadowConfig(t, srv.URL)
 			cfg.SamplePercent = tc.percent
-			s := newShadower(cfg, srv.Client(), func() float64 { return tc.roll })
+			s := newShadower(cfg, srv.Client(), func() float64 { return tc.roll }, nil, nil)
 
 			req := httptest.NewRequest(tc.method, "/", strings.NewReader(tc.body))
 			req.ContentLength = -1
-			s.Mirror(req)
+			mirror(s, req)
 			s.Close()
 
 			select {
@@ -117,9 +119,9 @@ func TestMirrorSamplePercent(t *testing.T) {
 	srv, got := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
 	cfg.SamplePercent = 30
-	s := newShadower(cfg, srv.Client(), func() float64 { return 0.29 })
+	s := newShadower(cfg, srv.Client(), func() float64 { return 0.29 }, nil, nil)
 
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
 	s.Close()
 
 	if len(got) != 1 {
@@ -130,10 +132,10 @@ func TestMirrorSamplePercent(t *testing.T) {
 func TestSendCountsFailures(t *testing.T) {
 	srv, _ := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL)
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
 	srv.Close() // nothing is listening any more
 
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
 	s.Close()
 
 	if got := s.Failed(); got != 1 {
@@ -154,11 +156,11 @@ func TestMirrorOutlivesClientRequest(t *testing.T) {
 		gotValue <- r.Context().Value(ctxKey{})
 		return base.RoundTrip(r)
 	})
-	s := newShadower(shadowConfig(t, srv.URL), client, rand.Float64)
+	s := newShadower(shadowConfig(t, srv.URL), client, rand.Float64, nil, nil)
 
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "request-id"))
 	req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
-	s.Mirror(req)
+	mirror(s, req)
 	cancel() // the client is done before the shadow has been sent
 	s.Close()
 
@@ -185,10 +187,10 @@ func TestSendTimesOut(t *testing.T) {
 
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Timeout = 50 * time.Millisecond
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
 
 	start := time.Now()
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
 	s.Close()
 
 	if elapsed := time.Since(start); elapsed > time.Second {
@@ -216,10 +218,10 @@ func TestMirrorRespectsByteBudget(t *testing.T) {
 	cfg := shadowConfig(t, srv.URL)
 	cfg.Methods = []string{"POST"}
 	cfg.MaxQueuedBytes = 16 // room for two 8-byte bodies
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
 
 	for range 3 {
-		s.Mirror(httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345678")))
+		mirror(s, httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345678")))
 	}
 	close(release)
 	s.Close()
@@ -250,9 +252,9 @@ func blockedShadower(t *testing.T, cfg *config.ShadowConfig) (s *Shadower, relea
 	u, _ := url.Parse(srv.URL)
 	cfg.URL = config.URL{URL: u}
 	cfg.Workers = 1
-	s = newShadower(cfg, srv.Client(), rand.Float64)
+	s = newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
 
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
 	<-arrived
 	return s, func() { close(done) }
 }
@@ -265,13 +267,13 @@ func TestMirrorDoesNotReadBodyWhenQueueIsFull(t *testing.T) {
 	defer s.Close()
 	defer release()
 
-	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil)) // takes the only queue slot
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil)) // takes the only queue slot
 
 	body := &countingReader{r: strings.NewReader("payload")}
 	req := httptest.NewRequest(http.MethodPost, "/", body)
 	req.ContentLength = -1
 	origBody := req.Body
-	s.Mirror(req)
+	mirror(s, req)
 
 	if s.Dropped() != 1 {
 		t.Fatalf("Dropped() = %d, want 1", s.Dropped())
@@ -296,13 +298,13 @@ func TestMirrorReservesOnlyWhatTheBodyNeeds(t *testing.T) {
 	// Unknown length: 100 bytes are reserved while reading, and 95 are given back once the body is known.
 	chunked := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345"))
 	chunked.ContentLength = -1
-	s.Mirror(chunked)
+	mirror(s, chunked)
 	if got := s.pool.bytes.Load(); got != 5 {
 		t.Errorf("bytes held after a chunked 5-byte body = %d, want 5", got)
 	}
 
 	// Known length: exactly Content-Length is reserved, so a 95-byte body fits next to the 5 bytes held.
-	s.Mirror(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 95))))
+	mirror(s, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 95))))
 	if got := s.pool.bytes.Load(); got != 100 {
 		t.Errorf("bytes held = %d, want 100", got)
 	}
@@ -314,7 +316,7 @@ func TestMirrorReservesOnlyWhatTheBodyNeeds(t *testing.T) {
 	body := &countingReader{r: strings.NewReader("1")}
 	req := httptest.NewRequest(http.MethodPost, "/", body)
 	req.ContentLength = -1
-	s.Mirror(req)
+	mirror(s, req)
 	if s.Dropped() != 1 || body.n != 0 {
 		t.Errorf("Dropped() = %d, bytes read = %d, want 1 and 0", s.Dropped(), body.n)
 	}
@@ -324,21 +326,21 @@ func TestMirrorCountsTooLarge(t *testing.T) {
 	srv, got := newShadowServer(t)
 	cfg := shadowConfig(t, srv.URL) // MaxBodyBytes is 16
 	cfg.Methods = []string{"POST"}
-	s := newShadower(cfg, srv.Client(), rand.Float64)
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
 
 	declared := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 17)))
-	s.Mirror(declared) // Content-Length 17
+	mirror(s, declared) // Content-Length 17
 
 	chunked := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 17)))
 	chunked.ContentLength = -1
-	s.Mirror(chunked)
+	mirror(s, chunked)
 
 	fits := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 16)))
-	s.Mirror(fits)
+	mirror(s, fits)
 
 	unreadable := httptest.NewRequest(http.MethodPost, "/", errReader{errors.New("client went away")})
 	unreadable.ContentLength = -1
-	s.Mirror(unreadable)
+	mirror(s, unreadable)
 	s.Close()
 
 	if n := s.TooLarge(); n != 2 {
@@ -349,5 +351,181 @@ func TestMirrorCountsTooLarge(t *testing.T) {
 	}
 	if n := s.Dropped(); n != 0 {
 		t.Errorf("Dropped() = %d, want 0: a body that is too large is not a drop", n)
+	}
+	if n := s.Unreadable(); n != 1 {
+		t.Errorf("Unreadable() = %d, want 1", n)
+	}
+}
+
+// mirror runs a request through Prepare and Submit as the gateway does, without a primary response.
+func mirror(s *Shadower, r *http.Request) {
+	if p := s.Prepare(r, ""); p != nil {
+		p.Submit()
+	}
+}
+
+func TestUpdateChangesTargetRateAndMethods(t *testing.T) {
+	first, gotFirst := newShadowServer(t)
+	second, gotSecond := newShadowServer(t)
+	cfg := shadowConfig(t, first.URL)
+	s := newShadower(cfg, first.Client(), func() float64 { return 0.5 }, nil, nil)
+	defer s.Close()
+
+	waitOne := func(got <-chan received, name string) {
+		t.Helper()
+		select {
+		case <-got:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s shadow received nothing", name)
+		}
+	}
+
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
+	waitOne(gotFirst, "first")
+
+	next := shadowConfig(t, second.URL)
+	s.Update(next)
+	mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
+	waitOne(gotSecond, "second")
+
+	// A rate the roll is not under, and a method list without GET, both stop mirroring.
+	next.SamplePercent = 40
+	s.Update(next)
+	if p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), ""); p != nil {
+		t.Error("Prepare mirrored a request after the sample percent was lowered below the roll")
+	}
+	next.SamplePercent = 100
+	next.Methods = []string{"POST"}
+	s.Update(next)
+	if p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), ""); p != nil {
+		t.Error("Prepare mirrored a GET after GET was removed from the methods")
+	}
+}
+
+func TestOpenShadowBreakerStopsMirroring(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	cfg := shadowConfig(t, srv.URL)
+	cfg.Breaker = &config.BreakerConfig{Window: time.Minute, MinRequests: 2, ErrorPercent: 50, OpenFor: time.Hour, HalfOpenProbes: 1}
+	var changes []string // appended on a worker before its result is sent, read after the results are received
+	results := make(chan struct{}, 2)
+	s := newShadower(cfg, srv.Client(), rand.Float64, func(Result) { results <- struct{}{} }, func(from, to resilience.State) {
+		changes = append(changes, from.String()+"->"+to.String())
+	})
+	defer s.Close()
+
+	for range 2 {
+		mirror(s, httptest.NewRequest(http.MethodGet, "/", nil))
+		<-results // one at a time, so both outcomes are recorded before the next step
+	}
+	if st := s.BreakerState(); st != resilience.Open {
+		t.Fatalf("breaker state after 2 failures = %v, want open", st)
+	}
+
+	if p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), ""); p != nil {
+		t.Error("Prepare mirrored a request while the shadow's breaker was open")
+	}
+	if n := s.BreakerSkipped(); n != 1 {
+		t.Errorf("BreakerSkipped() = %d, want 1", n)
+	}
+	if n := hits.Load(); n != 2 {
+		t.Errorf("shadow received %d requests, want 2", n)
+	}
+	if len(changes) != 1 || changes[0] != "closed->open" {
+		t.Errorf("breaker changes = %v, want [closed->open]", changes)
+	}
+}
+
+func TestShadowSendSkipsWhenBreakerRefuses(t *testing.T) {
+	srv, got := newShadowServer(t)
+	cfg := shadowConfig(t, srv.URL)
+	cfg.Breaker = &config.BreakerConfig{Window: time.Minute, MinRequests: 1, ErrorPercent: 50, OpenFor: time.Hour, HalfOpenProbes: 1}
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
+
+	// Prepared while the breaker was closed; it opens before a worker gets to the request.
+	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), "")
+	if p == nil {
+		t.Fatal("Prepare returned nil with a closed breaker")
+	}
+	tk, _ := s.route.Load().breaker.Allow()
+	tk.Done(true, 0)
+	p.Submit()
+	s.Close()
+
+	if len(got) != 0 {
+		t.Error("a request was sent to the shadow after its breaker opened")
+	}
+	if n := s.BreakerSkipped(); n != 1 {
+		t.Errorf("BreakerSkipped() = %d, want 1", n)
+	}
+}
+
+func TestUpdateKeepsOrReplacesShadowBreaker(t *testing.T) {
+	cfg := shadowConfig(t, "http://localhost:9003")
+	cfg.Breaker = &config.BreakerConfig{Window: time.Minute, MinRequests: 1, ErrorPercent: 50, OpenFor: time.Hour, HalfOpenProbes: 1}
+	s := newShadower(cfg, http.DefaultClient, rand.Float64, nil, nil)
+	defer s.Close()
+	first := s.route.Load().breaker
+
+	next := *cfg
+	next.SamplePercent = 10
+	b := *cfg.Breaker
+	next.Breaker = &b
+	s.Update(&next)
+	if s.route.Load().breaker != first {
+		t.Error("breaker replaced although the shadow URL and breaker settings did not change")
+	}
+
+	u, err := url.Parse("http://localhost:9013")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.URL = config.URL{URL: u}
+	s.Update(&next)
+	if s.route.Load().breaker == first {
+		t.Error("breaker kept although the shadow URL changed")
+	}
+}
+
+func TestHalfOpenShadowBreakerStopsPreparingOnceProbesAreTaken(t *testing.T) {
+	srv, _ := newShadowServer(t)
+	cfg := shadowConfig(t, srv.URL)
+	cfg.Breaker = &config.BreakerConfig{Window: time.Minute, MinRequests: 1, ErrorPercent: 50, OpenFor: time.Millisecond, HalfOpenProbes: 1}
+	s := newShadower(cfg, srv.Client(), rand.Float64, nil, nil)
+	defer s.Close()
+
+	b := s.route.Load().breaker
+	tk, _ := b.Allow()
+	tk.Done(true, 0) // opens, and turns half-open after OpenFor
+	deadline := time.Now().Add(5 * time.Second)
+	for b.State() != resilience.HalfOpen && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if st := b.State(); st != resilience.HalfOpen {
+		t.Fatalf("state = %v, want half_open", st)
+	}
+
+	p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), "")
+	if p == nil {
+		t.Fatal("Prepare refused a request while a probe was free")
+	}
+	defer p.Cancel()
+	probe, ok := b.Allow() // what send does: takes the only probe
+	if !ok {
+		t.Fatal("no probe available")
+	}
+	defer probe.Release()
+
+	skipped := s.BreakerSkipped()
+	if p := s.Prepare(httptest.NewRequest(http.MethodGet, "/", nil), ""); p != nil {
+		p.Cancel()
+		t.Error("Prepare buffered a request although the half-open breaker had no probes left")
+	}
+	if s.BreakerSkipped() != skipped+1 {
+		t.Error("the refused request was not counted as skipped by the breaker")
 	}
 }

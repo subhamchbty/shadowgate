@@ -77,6 +77,23 @@ func newRequest(ctx context.Context, in *http.Request, body []byte, target *url.
 	return out
 }
 
+// isUpgrade reports whether a request asks to switch protocols, by the same rule the reverse proxy uses: Connection
+// lists the upgrade token and Upgrade names a protocol. An Upgrade header without that Connection token is only a
+// hop-by-hop header, which removeHopByHop drops from the shadow copy.
+func isUpgrade(h http.Header) bool {
+	if h.Get("Upgrade") == "" {
+		return false
+	}
+	for _, v := range h.Values("Connection") {
+		for _, token := range strings.Split(v, ",") {
+			if strings.EqualFold(textproto.TrimString(token), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func removeHopByHop(h http.Header) {
 	// Headers named in Connection are hop-by-hop for this connection too.
 	for _, v := range h.Values("Connection") {

@@ -63,6 +63,9 @@ func TestConfigValidate(t *testing.T) {
 		{name: "valid config", mutate: func(c *Config) {}},
 		{name: "no canary", mutate: func(c *Config) { c.Canary = nil }},
 		{name: "empty listen", mutate: func(c *Config) { c.Listen = "" }, wantErrs: []string{"listen address"}},
+		{name: "metrics listen", mutate: func(c *Config) { c.MetricsListen = ":9090" }},
+		{name: "metrics listen same as listen", mutate: func(c *Config) { c.MetricsListen = c.Listen }, wantErrs: []string{"metrics listen address must differ"}},
+		{name: "both on port 0", mutate: func(c *Config) { c.Listen, c.MetricsListen = "127.0.0.1:0", "127.0.0.1:0" }},
 		{name: "no primary URL", mutate: func(c *Config) { c.Primary.URL = nil }, wantErrs: []string{"primary URL"}},
 		{name: "no canary URL", mutate: func(c *Config) { c.Canary.URL.URL = nil }, wantErrs: []string{"canary URL"}},
 
@@ -87,11 +90,28 @@ func TestConfigValidate(t *testing.T) {
 		{name: "zero max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = 0 }},
 		{name: "negative max body bytes", mutate: func(c *Config) { c.Shadow.MaxBodyBytes = -1 }, wantErrs: []string{"max body bytes"}},
 		{name: "negative max queued bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = -1 }, wantErrs: []string{"max queued bytes must not be negative"}},
-		{name: "zero max queued bytes while bodies are mirrored", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = 0 }, wantErrs: []string{"must be at least max body bytes"}},
-		{name: "zero max queued bytes when only bodyless requests are mirrored", mutate: func(c *Config) {
+		{name: "zero max queued bytes while bodies are mirrored", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = 0 }, wantErrs: []string{"must be at least max body bytes + compare max body bytes"}},
+		{name: "zero max queued bytes when no bodies are kept", mutate: func(c *Config) {
 			c.Shadow.MaxBodyBytes = 0
+			c.Shadow.Compare.MaxBodyBytes = 0
 			c.Shadow.MaxQueuedBytes = 0
 		}},
+		{name: "zero max queued bytes when only response bodies are kept", mutate: func(c *Config) {
+			c.Shadow.MaxBodyBytes = 0
+			c.Shadow.Compare.MaxBodyBytes = 1
+			c.Shadow.MaxQueuedBytes = 0
+		}, wantErrs: []string{"must be at least max body bytes + compare max body bytes (1)"}},
+		{name: "max queued bytes fits request and response bodies exactly", mutate: func(c *Config) {
+			c.Shadow.Compare.MaxBodyBytes = 1 << 20
+			c.Shadow.MaxQueuedBytes = 2 << 20
+		}},
+		{name: "max queued bytes one short of request and response bodies", mutate: func(c *Config) {
+			c.Shadow.Compare.MaxBodyBytes = 1 << 20
+			c.Shadow.MaxQueuedBytes = 2<<20 - 1
+		}, wantErrs: []string{"must be at least"}},
+		{name: "valid ignore fields", mutate: func(c *Config) { c.Shadow.Compare.IgnoreFields = []string{"version", "items[*].id", "user.*.at"} }},
+		{name: "invalid ignore field", mutate: func(c *Config) { c.Shadow.Compare.IgnoreFields = []string{"items[x]"} }, wantErrs: []string{"ignore fields", "items[x]"}},
+		{name: "negative compare max body bytes", mutate: func(c *Config) { c.Shadow.Compare.MaxBodyBytes = -1 }, wantErrs: []string{"compare max body bytes must not be negative"}},
 		{name: "max queued bytes below max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes - 1 }, wantErrs: []string{"must be at least max body bytes"}},
 		{name: "max queued bytes equal to max body bytes", mutate: func(c *Config) { c.Shadow.MaxQueuedBytes = c.Shadow.MaxBodyBytes }},
 		{name: "zero max queue wait", mutate: func(c *Config) { c.Shadow.MaxQueueWait = 0 }, wantErrs: []string{"max queue wait"}},
@@ -107,6 +127,12 @@ func TestConfigValidate(t *testing.T) {
 		{name: "zero TLS handshake timeout", mutate: func(c *Config) { c.Timeouts.TLSHandshake = 0 }, wantErrs: []string{"TLS handshake timeout must"}},
 		{name: "negative response header timeout", mutate: func(c *Config) { c.Timeouts.ResponseHeader = -1 }, wantErrs: []string{"response header timeout must"}},
 		{name: "zero write timeout", mutate: func(c *Config) { c.Timeouts.Write = 0 }, wantErrs: []string{"write timeout must be greater than 0"}},
+		{name: "shutdown timeout set", mutate: func(c *Config) { c.Timeouts.Shutdown = 10 * time.Second }},
+		{name: "negative shutdown timeout", mutate: func(c *Config) { c.Timeouts.Shutdown = -1 }, wantErrs: []string{"shutdown timeout must not be negative"}},
+		{name: "drain delay", mutate: func(c *Config) { c.Timeouts.DrainDelay = 5 * time.Second }},
+		{name: "negative drain delay", mutate: func(c *Config) { c.Timeouts.DrainDelay = -1 }, wantErrs: []string{"drain delay must not be negative"}},
+		{name: "drain delay as long as the default shutdown", mutate: func(c *Config) { c.Timeouts.DrainDelay = DefaultShutdownTimeout }, wantErrs: []string{"must be shorter than the shutdown timeout"}},
+		{name: "drain delay over the shutdown timeout", mutate: func(c *Config) { c.Timeouts.Shutdown, c.Timeouts.DrainDelay = 5*time.Second, 6*time.Second }, wantErrs: []string{"must be shorter than the shutdown timeout"}},
 
 		// Budget boundary: dial + TLS + response header is 6s in validConfig.
 		{name: "write timeout equal to budget", mutate: func(c *Config) { c.Timeouts.Write = 6 * time.Second }, wantErrs: []string{"must be greater than the sum"}},
@@ -171,6 +197,9 @@ shadow:
   max_queued_bytes: 8388608
   max_queue_wait: 500ms
   methods: ["GET", "PUT"]
+  compare:
+    max_body_bytes: 65536
+    ignore_fields: ["version", "meta.*"]
 timeouts:
   dial: 2s
   tls_handshake: 2s
@@ -209,6 +238,7 @@ func TestLoadConfig(t *testing.T) {
 		MaxQueuedBytes: 8 << 20,
 		MaxQueueWait:   500 * time.Millisecond,
 		Methods:        []string{"GET", "PUT"},
+		Compare:        CompareConfig{MaxBodyBytes: 64 << 10, IgnoreFields: []string{"version", "meta.*"}},
 	}
 	if cfg.Shadow == nil {
 		t.Fatal("Shadow = nil, want a shadow config")
@@ -277,5 +307,32 @@ func TestShadowAllowedMethods(t *testing.T) {
 	want := []string{"GET", "POST"}
 	if got := (&ShadowConfig{Methods: want}).AllowedMethods(); !reflect.DeepEqual(got, want) {
 		t.Errorf("AllowedMethods() = %v, want %v", got, want)
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	c := validConfig(t) // write 10s, shutdown left at the 25s default
+	if w := c.Warnings(); len(w) != 0 {
+		t.Errorf("Warnings() = %v, want none", w)
+	}
+	c.MetricsListen = ":9090"
+	c.Timeouts.DrainDelay = 20 * time.Second // leaves 5s
+	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], "less than the write timeout") {
+		t.Errorf("Warnings() = %v, want one about the write timeout", w)
+	}
+
+	c.Timeouts.DrainDelay = 5 * time.Second
+	c.MetricsListen = ""
+	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], "no /readyz to report draining") {
+		t.Errorf("Warnings() = %v, want one about the missing /readyz", w)
+	}
+}
+
+func TestShutdownTimeoutDefault(t *testing.T) {
+	if got := (Timeouts{}).ShutdownTimeout(); got != DefaultShutdownTimeout {
+		t.Errorf("ShutdownTimeout() with nothing set = %v, want %v", got, DefaultShutdownTimeout)
+	}
+	if got := (Timeouts{Shutdown: 5 * time.Second}).ShutdownTimeout(); got != 5*time.Second {
+		t.Errorf("ShutdownTimeout() = %v, want 5s", got)
 	}
 }

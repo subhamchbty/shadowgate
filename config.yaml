@@ -1,8 +1,23 @@
+# Send SIGHUP to reload this file. A file that does not parse or validate is ignored and the running config stays.
+# A reload applies primary, canary (URL, weight and breaker, or removing it), and shadow url, sample_percent, methods
+# and breaker. A breaker whose settings or upstream URL changed starts over, closed.
+# Everything else needs a restart and is logged as such: listen, metrics_listen, timeouts, adding or removing the
+# shadow block (set sample_percent to 0 to stop mirroring instead), and the other shadow settings.
 listen: ":8080"
+metrics_listen: ":9090" # serves /metrics and /readyz, never on the proxy's listener; leave out to serve neither
 primary: "http://localhost:9001"
 canary:
   url: "http://localhost:9002"
   weight: 20          # percent of requests routed to the canary, 0 to 100
+  # While the canary fails or is slow, its share goes to the primary. Leave out for no breaker.
+  breaker:
+    window: 10s          # outcomes counted over the last 10s
+    min_requests: 20     # never opens on fewer outcomes than this
+    error_percent: 50    # connection errors and 5xx; 0 to leave out
+    p95_latency: 500ms   # to response headers; 0 to leave out; checked from 20 outcomes in the window
+    p99_latency: 2s      # checked only from 100 outcomes: below that the p99 is the single slowest request
+    open_for: 30s        # then let probes through
+    half_open_probes: 5  # all must succeed (and be within the larger latency limit) to close
 shadow:
   url: "http://localhost:9003"
   sample_percent: 100 # percent of eligible requests mirrored, 0 to 100; fractions such as 0.5 are allowed
@@ -13,10 +28,31 @@ shadow:
   # (measured) are waiting, since deeper requests would expire before a worker reached them. With 8 workers and
   # 500ms that is 200 at a 20ms shadow, 80 at 50ms.
   queue_size: 200
-  max_queued_bytes: 67108864 # 64 MiB across all queued shadow bodies, instead of up to queue_size × max_body_bytes
+  max_queued_bytes: 67108864 # 64 MiB across request bodies and kept primary response bodies, instead of up to queue_size × (max_body_bytes + compare.max_body_bytes)
   max_queue_wait: 500ms      # skip requests that waited longer; also bounds the shutdown drain
+  compare:
+    max_body_bytes: 1048576  # how much of each response body is kept for comparison; if left out it is 0 and bodies are not compared
+    # Fields that always differ between versions; a pattern also covers everything below it. * is any key or index.
+    ignore_fields: ["version", "latency_ms", "error_rate"]
+  # While the shadow fails or is slow, stop mirroring so it is not kept under load.
+  breaker:
+    window: 30s
+    min_requests: 20
+    error_percent: 50
+    # p95, not p99: the p99 needs 100 outcomes in the window before it is checked, which light traffic never
+    # reaches. Under the 2s timeout, so a shadow that keeps timing out trips it on latency too.
+    p95_latency: 1500ms
+    open_for: 1m
+    half_open_probes: 3
 timeouts:
   dial: 2s
   tls_handshake: 2s
   response_header: 10s
   write: 30s
+  # On SIGTERM/SIGINT: drain delay, finish requests in flight, drain the shadow queue; 25s if left out. Shorter than
+  # write here, so a request near the 30s write limit can be cut off during shutdown (logged as a warning at start):
+  # a deliberate trade-off, to finish within the 30s grace period orchestrators usually give.
+  shutdown: 25s
+  # Behind a load balancer or in Kubernetes, set a few seconds: /readyz (on metrics_listen) reports 503 and the proxy
+  # keeps serving for this long before closing, so new connections are not refused while the balancer catches up.
+  drain_delay: 0s
