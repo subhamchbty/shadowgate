@@ -1,3 +1,11 @@
+// Command gateway runs shadowgate: a reverse proxy that routes traffic between a primary and a canary, mirrors
+// primary traffic to a shadow and compares the responses, and protects both with circuit breakers.
+//
+// Usage:
+//
+//	gateway [-config path] [-healthcheck url]
+//
+// SIGHUP reloads the config file; SIGTERM and SIGINT shut down gracefully.
 package main
 
 import (
@@ -109,9 +117,9 @@ func newApp(cfg *config.Config, logger *slog.Logger) (*app, error) {
 		gateway: g,
 		server: &http.Server{
 			Handler:           g,
-			ReadHeaderTimeout: 5 * time.Second,    // 5 s for headers catches stalling clients quickly
-			ReadTimeout:       30 * time.Second,   // 30 s total leaves room for a slow upload
-			WriteTimeout:      cfg.Timeouts.Write, // should be greater than the upstream server's default response time to avoid premature timeouts
+			ReadHeaderTimeout: 5 * time.Second,    // drops clients that stall before sending their headers
+			ReadTimeout:       30 * time.Second,   // leaves room for a slow upload
+			WriteTimeout:      cfg.Timeouts.Write, // covers the whole proxied response, so it must exceed the upstream's response time
 			IdleTimeout:       60 * time.Second,
 		},
 	}

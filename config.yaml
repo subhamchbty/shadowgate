@@ -4,7 +4,7 @@
 # Everything else needs a restart and is logged as such: listen, metrics_listen, timeouts, adding or removing the
 # shadow block (set sample_percent to 0 to stop mirroring instead), and the other shadow settings.
 listen: ":8080"
-metrics_listen: ":9090" # /metrics is served here, never on the proxy's listener; leave out to serve no metrics
+metrics_listen: ":9090" # serves /metrics and /readyz, never on the proxy's listener; leave out to serve neither
 primary: "http://localhost:9001"
 canary:
   url: "http://localhost:9002"

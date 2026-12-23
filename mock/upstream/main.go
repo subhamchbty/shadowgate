@@ -1,3 +1,6 @@
+// Command upstream is a configurable HTTP service for testing shadowgate. It answers every path with a small JSON
+// document and can add latency, return errors, and inject differences (dropped fields, changed fields, a different
+// status) into a share of its responses, so that the gateway's breakers and comparator have something to find.
 package main
 
 import (
@@ -29,11 +32,13 @@ type application struct {
 	config config
 }
 
+// User is the nested object in each response.
 type User struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
 }
 
+// UpstreamResponse is the JSON document returned for every path except /healthz.
 type UpstreamResponse struct {
 	Version   string  `json:"version"`
 	Latency   int     `json:"latency_ms"`
@@ -43,6 +48,7 @@ type UpstreamResponse struct {
 	User      User    `json:"user"`
 }
 
+// HealthResponse is the JSON document returned by /healthz.
 type HealthResponse struct {
 	Status string `json:"status"`
 }
@@ -92,12 +98,12 @@ func main() {
 }
 
 func (app *application) homeHandler(w http.ResponseWriter, r *http.Request) {
-	// Simulate latency
+	// Simulated latency
 	if app.config.latency > 0 {
 		time.Sleep(app.config.latency)
 	}
 
-	// Simulate error rate
+	// Simulated failures
 	if rand.Float64() < app.config.errorRate {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return

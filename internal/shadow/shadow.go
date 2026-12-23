@@ -20,8 +20,8 @@ import (
 // reused. A larger response is cut off and its connection closed instead.
 const maxDrainBytes = 256 << 10
 
-// Response is what is kept of one upstream response for comparison. Headers are not kept, because nothing
-// compares them yet.
+// Response is what is kept of one upstream response for comparison. Headers are not kept: only the status, the
+// body and the latency are compared.
 type Response struct {
 	Status int
 	Body   []byte // at most the compare limit
@@ -41,6 +41,8 @@ type Result struct {
 	Shadow    Response
 }
 
+// Shadower mirrors requests to the shadow upstream. Create it with New; its methods are safe for concurrent use,
+// except that Update must not run concurrently with itself.
 type Shadower struct {
 	route      atomic.Pointer[route] // replaced by Update
 	maxBody    int64
@@ -133,8 +135,8 @@ func (s *Shadower) Prepare(r *http.Request, requestID string) *Pending {
 		return nil
 	}
 	// A protocol upgrade (a WebSocket handshake, for example) is never mirrored. The shadow copy loses its Upgrade
-	// header with the other hop-by-hop headers, so the shadow would see a plain GET and answer something useless,
-	// and there would be nothing to compare after the handshake anyway.
+	// header with the other hop-by-hop headers, so the shadow would see a plain GET, and after the handshake there
+	// is no response to compare anyway.
 	if isUpgrade(r.Header) {
 		return nil
 	}
@@ -226,7 +228,7 @@ func (s *Shadower) send(t *task) bool {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 		resp.Body.Close()
 	}
-	// A timeout is a failure like any other: a shadow that hangs is exactly what the breaker is for.
+	// A timeout counts as a failure, so a shadow that hangs opens its breaker.
 	ticket.Done(err != nil || shadow.Status >= 500, latency)
 
 	if s.onResult != nil {
