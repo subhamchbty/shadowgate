@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -82,7 +83,7 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 				}
 			},
 			ModifyResponse: func(resp *http.Response) error {
-				attemptFrom(resp.Request.Context()).answered(resp.StatusCode)
+				attemptFrom(resp.Request.Context()).answered(resp)
 				if p := pendingFrom(resp.Request.Context()); p != nil {
 					p.CaptureResponse(resp)
 				}
@@ -150,13 +151,37 @@ type attempt struct {
 	up         upstream
 	sent       time.Time
 	latency    time.Duration // until the response headers, or until the error
-	failed     bool          // no response, or a 5xx
+	failed     bool          // no response, a 5xx, or the body failed partway through
 	clientGone bool          // the client went away before the upstream answered, which says nothing about the upstream
 }
 
-func (a *attempt) answered(status int) {
+// answered records the response headers. For the canary it also watches the body, so that an upstream that sends
+// good headers and then drops the connection counts as failing; without that, a canary that always died partway
+// through its bodies would never open its breaker. A two-way body (an upgraded connection) is left as it is, since
+// the reverse proxy needs its io.ReadWriteCloser.
+func (a *attempt) answered(resp *http.Response) {
 	a.latency = time.Since(a.sent)
-	a.failed = status >= http.StatusInternalServerError
+	a.failed = resp.StatusCode >= http.StatusInternalServerError
+	if _, twoWay := resp.Body.(io.ReadWriteCloser); a.up.name == canaryName && !twoWay {
+		resp.Body = &watchedBody{ReadCloser: resp.Body, a: a, ctx: resp.Request.Context()}
+	}
+}
+
+// watchedBody marks the attempt failed when the upstream's body breaks off with an error.
+type watchedBody struct {
+	io.ReadCloser
+	a   *attempt
+	ctx context.Context // the outgoing request's: done when the client has gone away
+}
+
+func (w *watchedBody) Read(b []byte) (int, error) {
+	n, err := w.ReadCloser.Read(b)
+	// A read cut short because the client went away (the transport cancels the request) is not the upstream's
+	// fault, so only errors while the client is still there count.
+	if err != nil && err != io.EOF && w.ctx.Err() == nil {
+		w.a.failed = true
+	}
+	return n, err
 }
 
 // failedWith records that the upstream gave no response. ctx is the request's: if it is done, the client went away
@@ -167,10 +192,12 @@ func (a *attempt) failedWith(ctx context.Context) {
 	a.clientGone = ctx.Err() != nil
 }
 
-// finish reports the outcome to the canary's breaker; it does nothing for the primary. A request whose client went
-// away gives its ticket back without an outcome, so a burst of impatient clients cannot open the breaker.
-func (a *attempt) finish() {
-	if a.clientGone {
+// finish reports the outcome to the canary's breaker; it does nothing for the primary. aborted means the reverse
+// proxy gave up partway through the response. A request whose client went away gives its ticket back without an
+// outcome, so a burst of impatient clients cannot open the breaker; so does an abort with no upstream error seen,
+// which is the client going away mid-body.
+func (a *attempt) finish(aborted bool) {
+	if a.clientGone || (aborted && !a.failed) {
 		a.up.ticket.Release()
 		return
 	}
@@ -214,16 +241,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer pending.Cancel() // releases the reservation if the proxy panics; does nothing after Submit
 	}
 
-	// If the proxy aborts (see below), the outcome is unknown, so the canary breaker's ticket is given back unused.
+	// The proxy can abort (see below); the deferred call still settles the canary breaker's ticket then.
 	finished := false
 	defer func() {
 		if !finished {
-			up.ticket.Release()
+			a.finish(true)
 		}
 	}()
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
 	finished = true
-	a.finish()
+	a.finish(false)
 	// Known gap: when the reverse proxy aborts (it panics with http.ErrAbortHandler if the client goes away or the
 	// upstream fails partway through a body), this line is skipped, so such requests are missing from
 	// requests_total and the duration histogram. That is why the totals can come out below the number of
