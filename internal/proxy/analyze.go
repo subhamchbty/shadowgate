@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/subhamchbty/shadowgate/internal/config"
 	"github.com/subhamchbty/shadowgate/internal/diff"
@@ -67,7 +69,7 @@ func (a *analyzer) handle(r shadow.Result) {
 	attrs := []slog.Attr{
 		slog.String("request_id", r.RequestID),
 		slog.String("method", r.Method),
-		slog.String("target", r.Target),
+		slog.String("target", a.loggedTarget(r.Target)),
 	}
 	if report.Skipped == diff.SkipPrimaryError || report.Skipped == diff.SkipShadowError {
 		attrs = append(attrs, slog.String("reason", report.Skipped))
@@ -93,6 +95,33 @@ func (a *analyzer) handle(r shadow.Result) {
 		attrs = append(attrs, slog.Int("more_fields", report.MoreFields))
 	}
 	a.log.LogAttrs(context.Background(), slog.LevelWarn, "shadow mismatch", attrs...)
+}
+
+// loggedTarget is the request's path and query as logged: query values can hold tokens and email addresses, so
+// they are kept only when values are logged at all.
+func (a *analyzer) loggedTarget(target string) string {
+	if a.logValues {
+		return target
+	}
+	return withoutQueryValues(target)
+}
+
+// withoutQueryValues keeps a path or URL and the names of its query parameters, and drops the values:
+// "/users?token=abc&email=x" becomes "/users?email=&token=". Names say what kind of request it was without carrying
+// the data. A query that does not parse is dropped whole.
+func withoutQueryValues(s string) string {
+	base, query, ok := strings.Cut(s, "?")
+	if !ok {
+		return s
+	}
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return base + "?"
+	}
+	for k := range values {
+		values[k] = []string{""}
+	}
+	return base + "?" + values.Encode()
 }
 
 type loggedField struct {

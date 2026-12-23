@@ -65,7 +65,7 @@ func TestAnalyzerLogsMismatch(t *testing.T) {
 	}
 	l := lines[0]
 	want := map[string]any{
-		"level": "WARN", "msg": "shadow mismatch", "request_id": "req-1", "method": "GET", "target": "/users/1?x=y",
+		"level": "WARN", "msg": "shadow mismatch", "request_id": "req-1", "method": "GET", "target": "/users/1?x=", // query values left out
 		"primary_status": 200.0, "shadow_status": 503.0, "latency_delta_ms": 25.0,
 	}
 	for k, v := range want {
@@ -92,7 +92,11 @@ func TestAnalyzerLogsValuesWhenEnabled(t *testing.T) {
 	long := strings.Repeat("x", 300)
 	a.handle(result(200, `{"name":"Ann","bio":"`+long+`"}`, 200, `{"name":"Bob","bio":"y"}`))
 
-	fields := logLines(t, buf)[0]["fields"].([]any)
+	line := logLines(t, buf)[0]
+	if line["target"] != "/users/1?x=y" {
+		t.Errorf("target = %v, want the full query when values are logged", line["target"])
+	}
+	fields := line["fields"].([]any)
 	bio, name := fields[0].(map[string]any), fields[1].(map[string]any)
 	if name["primary"] != "Ann" || name["shadow"] != "Bob" {
 		t.Errorf("name = %v, want primary Ann, shadow Bob", name)
@@ -203,7 +207,7 @@ func TestProxyErrorIsLoggedWithRequestID(t *testing.T) {
 	var buf bytes.Buffer
 	g.log = slog.New(slog.NewJSONHandler(&buf, nil))
 
-	req := httptest.NewRequest(http.MethodGet, "/users/1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/users/1?token=secret&email=a@example.com", nil)
 	req.Header.Set(RequestIDHeader, "req-502")
 	rec := httptest.NewRecorder()
 	g.ServeHTTP(rec, req)
@@ -217,7 +221,23 @@ func TestProxyErrorIsLoggedWithRequestID(t *testing.T) {
 	}
 	l := lines[0]
 	if l["level"] != "ERROR" || l["msg"] != "proxy error" || l["request_id"] != "req-502" || l["upstream"] != "primary" ||
-		l["url"] != downURL+"/users/1" || !strings.Contains(l["error"].(string), "connection refused") {
+		l["url"] != downURL+"/users/1?email=&token=" || !strings.Contains(l["error"].(string), "connection refused") {
 		t.Errorf("logged %v, want an ERROR proxy error line with request_id, upstream, url and error", l)
+	}
+}
+
+func TestWithoutQueryValues(t *testing.T) {
+	cases := map[string]string{
+		"/users":                       "/users",
+		"/users?token=abc&email=a@b.c": "/users?email=&token=",
+		"/users?a=1&a=2":               "/users?a=",
+		"/users?":                      "/users?",
+		"/users?bad=%zz":               "/users?",
+		"http://up:9001/x?key=secret":  "http://up:9001/x?key=",
+	}
+	for in, want := range cases {
+		if got := withoutQueryValues(in); got != want {
+			t.Errorf("withoutQueryValues(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

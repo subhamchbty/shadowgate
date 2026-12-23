@@ -92,7 +92,8 @@ func newGateway(cfg *config.Config, intN func(int) int, onResult func(shadow.Res
 
 // proxyError answers 502 when the upstream gave no usable response, as the reverse proxy's default handler does,
 // but logs with the request ID so the error can be tied to the request, its shadow and its mismatch line.
-// r is the outgoing request, so its URL is the upstream's.
+// r is the outgoing request, so its URL is the upstream's. Query values are always left out: this runs with or
+// without a shadow, so the shadow's log_values setting does not apply, and they can hold tokens.
 func (g *Gateway) proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	if p := pendingFrom(r.Context()); p != nil {
 		p.CaptureError(err)
@@ -101,7 +102,7 @@ func (g *Gateway) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 		slog.String("request_id", r.Header.Get(RequestIDHeader)),
 		slog.String("upstream", upstreamFrom(r.Context()).name),
 		slog.String("method", r.Method),
-		slog.String("url", r.URL.String()),
+		slog.String("url", withoutQueryValues(r.URL.String())),
 		slog.String("error", err.Error()),
 	)
 	w.WriteHeader(http.StatusBadGateway)
