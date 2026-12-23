@@ -63,6 +63,8 @@ func TestConfigValidate(t *testing.T) {
 		{name: "valid config", mutate: func(c *Config) {}},
 		{name: "no canary", mutate: func(c *Config) { c.Canary = nil }},
 		{name: "empty listen", mutate: func(c *Config) { c.Listen = "" }, wantErrs: []string{"listen address"}},
+		{name: "metrics listen", mutate: func(c *Config) { c.MetricsListen = ":9090" }},
+		{name: "metrics listen same as listen", mutate: func(c *Config) { c.MetricsListen = c.Listen }, wantErrs: []string{"metrics listen address must differ"}},
 		{name: "no primary URL", mutate: func(c *Config) { c.Primary.URL = nil }, wantErrs: []string{"primary URL"}},
 		{name: "no canary URL", mutate: func(c *Config) { c.Canary.URL.URL = nil }, wantErrs: []string{"canary URL"}},
 

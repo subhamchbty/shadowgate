@@ -1,4 +1,5 @@
 listen: ":8080"
+metrics_listen: ":9090" # /metrics is served here, never on the proxy's listener; leave out to serve no metrics
 primary: "http://localhost:9001"
 canary:
   url: "http://localhost:9002"

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/subhamchbty/shadowgate/internal/config"
 	"github.com/subhamchbty/shadowgate/internal/proxy"
@@ -29,6 +31,7 @@ func main() {
 	slog.SetDefault(logger)
 
 	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	handler, err := proxy.New(cfg, logger, reg)
 	if err != nil {
 		log.Fatalf("failed to build gateway: %v", err)
@@ -42,6 +45,11 @@ func main() {
 	if cfg.Shadow != nil {
 		log.Printf("Mirroring %v requests to shadow %s (%v%% sampled)", cfg.Shadow.AllowedMethods(), cfg.Shadow.URL, cfg.Shadow.SamplePercent)
 	}
+	if cfg.MetricsListen != "" {
+		log.Printf("Serving metrics on %s/metrics", cfg.MetricsListen)
+		go func() { log.Fatal(newMetricsServer(cfg.MetricsListen, reg).ListenAndServe()) }()
+	}
+
 	server := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           handler,
@@ -51,4 +59,18 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 	log.Fatal(server.ListenAndServe())
+}
+
+// newMetricsServer serves /metrics on its own address. Keeping it off the proxy's listener means a request for
+// /metrics on the gateway is always proxied like any other path, and the metrics can be exposed only internally.
+func newMetricsServer(addr string, reg *prometheus.Registry) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
+	return &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 }

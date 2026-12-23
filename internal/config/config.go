@@ -39,11 +39,12 @@ func (u *URL) UnmarshalYAML(value *yaml.Node) error {
 }
 
 type Config struct {
-	Listen   string        `yaml:"listen"`
-	Primary  URL           `yaml:"primary"`
-	Canary   *CanaryConfig `yaml:"canary"`
-	Shadow   *ShadowConfig `yaml:"shadow"`
-	Timeouts Timeouts      `yaml:"timeouts"`
+	Listen        string        `yaml:"listen"`
+	MetricsListen string        `yaml:"metrics_listen"` // address for /metrics; left out, no metrics are served
+	Primary       URL           `yaml:"primary"`
+	Canary        *CanaryConfig `yaml:"canary"`
+	Shadow        *ShadowConfig `yaml:"shadow"`
+	Timeouts      Timeouts      `yaml:"timeouts"`
 }
 
 type CanaryConfig struct {
@@ -109,6 +110,11 @@ func (c *Config) Validate() error {
 
 	if c.Listen == "" {
 		errs = append(errs, errors.New("listen address is required"))
+	}
+	// Same text only: ":8080" and "0.0.0.0:8080" are the same port but are not caught here; the second listener
+	// then fails to start, which is loud enough.
+	if c.MetricsListen != "" && c.MetricsListen == c.Listen {
+		errs = append(errs, errors.New("metrics listen address must differ from the listen address, so that /metrics is never proxied"))
 	}
 
 	if c.Primary.URL == nil {
