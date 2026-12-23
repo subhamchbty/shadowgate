@@ -50,7 +50,7 @@ func newGateway(cfg *config.Config, intN func(int) int) *Gateway {
 	}
 
 	if cfg.Shadow != nil {
-		g.shadow = shadow.New(cfg.Shadow, &http.Client{Transport: transport, Timeout: cfg.Shadow.Timeout})
+		g.shadow = shadow.New(cfg.Shadow, &http.Client{Transport: transport})
 	}
 
 	return g

@@ -1,6 +1,7 @@
 package shadow
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -135,3 +136,65 @@ func TestSendCountsFailures(t *testing.T) {
 		t.Errorf("Failed() = %d, want 1", got)
 	}
 }
+
+func TestMirrorOutlivesClientRequest(t *testing.T) {
+	type ctxKey struct{}
+	gotValue := make(chan any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+
+	// Record the context the shadow request is sent with.
+	client := srv.Client()
+	base := client.Transport
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		gotValue <- r.Context().Value(ctxKey{})
+		return base.RoundTrip(r)
+	})
+	s := New(shadowConfig(t, srv.URL), client)
+
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "request-id"))
+	req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	s.Mirror(req)
+	cancel() // the client is done before the shadow has been sent
+	s.Close()
+
+	if got := s.Failed(); got != 0 {
+		t.Errorf("Failed() = %d, want 0: the shadow must not be cancelled with the client request", got)
+	}
+	select {
+	case v := <-gotValue:
+		if v != "request-id" {
+			t.Errorf("shadow context value = %v, want %q", v, "request-id")
+		}
+	default:
+		t.Fatal("shadow request was not sent")
+	}
+}
+
+func TestSendTimesOut(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release // hang until the test ends
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	cfg := shadowConfig(t, srv.URL)
+	cfg.Timeout = 50 * time.Millisecond
+	s := New(cfg, srv.Client())
+
+	start := time.Now()
+	s.Mirror(httptest.NewRequest(http.MethodGet, "/", nil))
+	s.Close()
+
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("hanging shadow held the worker for %v, want about %v", elapsed, cfg.Timeout)
+	}
+	if got := s.Failed(); got != 1 {
+		t.Errorf("Failed() = %d, want 1 for a timed-out shadow", got)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

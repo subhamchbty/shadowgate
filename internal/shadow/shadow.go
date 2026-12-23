@@ -3,11 +3,13 @@
 package shadow
 
 import (
+	"context"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"sync/atomic"
+	"time"
 
 	"github.com/subhamchbty/shadowgate/internal/config"
 )
@@ -20,6 +22,7 @@ type Shadower struct {
 	target     *url.URL
 	sampleRate float64
 	maxBody    int64
+	timeout    time.Duration
 	methods    methodSet
 	client     *http.Client
 	randFloat  func() float64
@@ -38,6 +41,7 @@ func newShadower(cfg *config.ShadowConfig, client *http.Client, randFloat func()
 		target:     cfg.URL.URL,
 		sampleRate: cfg.SampleRate,
 		maxBody:    cfg.MaxBodyBytes,
+		timeout:    cfg.Timeout,
 		methods:    newMethodSet(cfg.AllowedMethods()),
 		client:     client,
 		randFloat:  randFloat,
@@ -61,11 +65,20 @@ func (s *Shadower) Mirror(r *http.Request) {
 		return
 	}
 
-	s.pool.enqueue(newRequest(r.Context(), r, body, s.target))
+	// The client's request ends, and its context is cancelled, as soon as the primary has answered, usually long
+	// before the shadow is sent. WithoutCancel keeps the context's values (request ID, trace) but drops its
+	// cancellation and deadline, so the shadow is not cut off when the client is done.
+	ctx := context.WithoutCancel(r.Context())
+	s.pool.enqueue(newRequest(ctx, r, body, s.target))
 }
 
 func (s *Shadower) send(req *http.Request) {
-	resp, err := s.client.Do(req)
+	// The detached context has no deadline of its own, so this timeout is the only thing that stops a hanging
+	// shadow from holding a worker forever. It starts when a worker picks the request up, not while it is queued.
+	ctx, cancel := context.WithTimeout(req.Context(), s.timeout)
+	defer cancel()
+
+	resp, err := s.client.Do(req.WithContext(ctx))
 	if err != nil {
 		s.failed.Add(1)
 		return
