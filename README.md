@@ -29,6 +29,10 @@ Put weir in front of a service and point it at the current version (the **primar
   <img alt="weir routing traffic to a failing canary until its breaker opens, then logging shadow response differences" src="docs/assets/demo.gif" width="800">
 </p>
 
+<p align="center">
+  ▶ <a href="https://www.youtube.com/watch?v=MizbJgL90Ss">Watch the 3-minute explainer</a>: canary deployments, circuit breakers and shadow traffic
+</p>
+
 ## Features
 
 - **Weighted canary routing:** a configurable percentage of requests goes to the canary.
